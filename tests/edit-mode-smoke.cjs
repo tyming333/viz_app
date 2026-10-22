@@ -583,8 +583,20 @@ const server = http.createServer((req, res) => {
   await evaluate("document.getElementById('labelFilter').value='甲';document.getElementById('applyFiltersBtn').click()");
   const beforeYoloExport = await exported();
   await click("exportYoloBtn");
-  assert.equal(await evaluate("document.getElementById('yoloSummary').textContent.includes('图片 3') && document.getElementById('yoloClassmap').textContent.includes('乙')"), true, "YOLO export includes the entire dataset and mapping despite the current label filter");
+  assert.equal(await evaluate("document.getElementById('yoloSummary').textContent.includes('图片 3') && document.getElementById('yoloClassmapStatus').textContent.includes('未加载') && document.getElementById('yoloDirectoryBtn').disabled && document.getElementById('yoloWriteBtn').disabled"), true, "YOLO export requires a local classmap instead of auto-generating category IDs");
+  assert.deepEqual(await evaluate("JSON.parse(document.getElementById('yoloClassmap').textContent)"),{},"no mapping is generated from the annotations");
+  const partialClassmap=path.join(artifacts,'partial-classmap.json'), localClassmap=path.join(artifacts,'local-classmap.json'), invalidClassmap=path.join(artifacts,'invalid-classmap.json');
+  fs.writeFileSync(partialClassmap,JSON.stringify({12:'甲'}));
+  fs.writeFileSync(localClassmap,'\ufeff'+JSON.stringify({4:'乙',12:'甲',30:'未使用类别'}));
+  fs.writeFileSync(invalidClassmap,JSON.stringify({0:'甲',1:'甲'}));
+  await chooseFile('#yoloClassmapFile',partialClassmap);
+  await until(()=>evaluate("document.getElementById('yoloClassmapStatus').textContent.includes('partial-classmap.json')"));
+  assert.equal(await evaluate("document.getElementById('yoloIssues').textContent.includes('乙') && document.getElementById('yoloIssues').textContent.includes('不在本地 classmap')"),true,"loading a local classmap validates labels in the entire JSON, including filtered-out images");
   await click("yoloDirectoryBtn");
+  await until(()=>evaluate("!document.getElementById('yoloDirectoryBtn').disabled && document.getElementById('yoloExportStatus').textContent.includes('校验未全部通过')"));
+  assert.equal(await evaluate("document.getElementById('yoloWriteBtn').disabled"),true,"unmapped labels block writing all files");
+  assert.equal(await evaluate("(async()=>await(await yoloTestDirectory.getFileHandle('classmap.json')).getFile().then(f=>f.text()))()"),"old-map","unmapped labels do not replace the existing classmap");
+  await chooseFile('#yoloClassmapFile',localClassmap);
   await until(() => evaluate("!document.getElementById('yoloDirectoryBtn').disabled && document.getElementById('yoloExportStatus').textContent.includes('全部校验通过')"));
   assert.equal(await evaluate("document.getElementById('yoloWriteBtn').disabled"), true, "existing TXT and classmap files require explicit overwrite selection");
   await evaluate("editModeTest.state.data[editModeTest.state.imageNames[0]].det.objects[0].bbox[0]=-1");
@@ -603,7 +615,7 @@ const server = http.createServer((req, res) => {
     const text=async(dir,name)=>await(await dir.getFileHandle(name)).getFile().then(f=>f.text());
     return {mapping:JSON.parse(await text(yoloTestDirectory,'classmap.json')),a:await text(await yoloTestDirectory.getDirectoryHandle('a'),'same.txt'),b:await text(await yoloTestDirectory.getDirectoryHandle('b'),'same.txt'),empty:await text(await yoloTestDirectory.getDirectoryHandle('c'),'empty.txt')};
   })()`);
-  assert.deepEqual(yoloFiles,{mapping:{0:'甲',1:'乙'},a:'0 0.10000000 0.12000000 0.10000000 0.10666667\n',b:'1 0.25000000 0.12000000 0.10000000 0.10666667\n',empty:''});
+  assert.deepEqual(yoloFiles,{mapping:{4:'乙',12:'甲',30:'未使用类别'},a:'12 0.10000000 0.12000000 0.10000000 0.10666667\n',b:'4 0.25000000 0.12000000 0.10000000 0.10666667\n',empty:''});
   assert.equal(await exported(),beforeYoloExport,"YOLO export preserves original JSON annotations and attrs");
   await call("Page.captureScreenshot").then(result => fs.writeFileSync(path.join(artifacts,"yolo-export.png"),Buffer.from(result.data,"base64")));
   await click("yoloCloseBtn");
@@ -613,6 +625,9 @@ const server = http.createServer((req, res) => {
   await click("yoloVerifyBtn");
   await until(() => evaluate("!document.getElementById('yoloVerifyBtn').disabled"));
   assert.equal(await evaluate("document.getElementById('yoloWriteBtn').disabled && document.getElementById('yoloIssues').textContent.includes('宽高与实际图片不一致') && document.getElementById('yoloIssues').textContent.includes('恰好有一个')"),true,"import validation reports per-image label errors and actual dimension mismatches, blocking export");
+  await chooseFile('#yoloClassmapFile',invalidClassmap);
+  await until(()=>evaluate("!document.getElementById('yoloClassmapBtn').disabled && document.getElementById('yoloExportStatus').textContent.includes('名称重复')"));
+  assert.equal(await evaluate("document.getElementById('yoloWriteBtn').disabled && document.getElementById('yoloDirectoryBtn').disabled && document.getElementById('yoloClassmapStatus').textContent.includes('未加载')"),true,"malformed local mappings invalidate the previous mapping and block export");
   await click("yoloCloseBtn");
 
   assert.deepEqual(exceptions, []);

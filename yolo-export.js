@@ -7,7 +7,9 @@
     dialog.id = "yoloExportDialog";
     dialog.setAttribute("aria-labelledby", "yoloExportTitle");
     dialog.innerHTML = `<div class="yolo-heading"><h2 id="yoloExportTitle">导出 YOLO · 数据校验</h2><button id="yoloCloseBtn" type="button">关闭</button></div>
-      <p>导出当前 JSON 的全部图片和全部框；类别按首次出现的顺序编号。四点框取外接矩形，attrs 和关键点保留在原 JSON 中。</p>
+      <p>导出当前 JSON 的全部图片和全部框；类别编号严格使用本地 classmap.json。四点框取外接矩形，attrs 和关键点保留在原 JSON 中。</p>
+      <button id="yoloClassmapBtn" type="button">加载本地 classmap.json</button><input id="yoloClassmapFile" type="file" accept=".json,application/json" hidden>
+      <p id="yoloClassmapStatus" role="status">尚未加载本地类别映射。</p>
       <p id="yoloSummary" role="status"></p>
       <details><summary>查看 classmap.json</summary><pre id="yoloClassmap"></pre></details>
       <details id="yoloIssueDetails"><summary id="yoloIssueTitle">问题清单</summary><div id="yoloIssues"></div></details>
@@ -22,15 +24,17 @@
     const roots = [];
     const verifiedFiles = new Map();
     let report = null, prepared = null, busy = false, timer = 0;
+    let mapping = null, mappingName = "";
     const resolvePath = name => paths.sourcePath({ image: name, source: viewer.imageUrl(name) });
     const status = text => { byId("yoloExportStatus").textContent = text; };
     function render(result) {
       report = result;
       const s = result.stats;
       badge.disabled = !viewer.data();
-      badge.textContent = !viewer.data() ? "YOLO 校验：未导入" : "YOLO 校验：异常 " + s.abnormal + " · 未核验 " + s.pending + " · 查看";
+      badge.textContent = !viewer.data() ? "YOLO 校验：未导入" : !result.mappingReady ? "YOLO 校验：未加载 classmap · 查看" : "YOLO 校验：异常 " + s.abnormal + " · 未核验 " + s.pending + " · 查看";
       badge.title = "图片 " + s.images + "，框 " + s.objects + "，类别 " + s.classes + "，通过 " + s.passed;
-      byId("yoloSummary").textContent = "图片 " + s.images + " · 框 " + s.objects + " · 类别 " + s.classes + " · 通过 " + s.passed + " · 异常 " + s.abnormal + " · 未核验 " + s.pending;
+      byId("yoloSummary").textContent = "图片 " + s.images + " · 框 " + s.objects + " · 映射类别 " + s.classes + " · 已用类别 " + s.usedClasses + " · 通过 " + s.passed + " · 异常 " + s.abnormal + " · 未核验 " + s.pending;
+      byId("yoloClassmapStatus").textContent = result.mappingReady ? "已加载本地文件：" + mappingName + "；保留原编号及未使用类别。" : "尚未加载有效的本地类别映射，无法导出。";
       byId("yoloClassmap").textContent = JSON.stringify(result.mapping, null, 2);
       byId("yoloIssueTitle").textContent = "问题清单（" + result.issues.length + " 项）";
       byId("yoloIssueDetails").open = result.issues.some(item => item.severity === "error");
@@ -44,15 +48,15 @@
       byId("yoloIssues").replaceChildren(fragment);
     }
     function updateControls() {
-      for (const id of ["yoloCloseBtn", "yoloDirectoryBtn", "yoloVerifyBtn", "yoloOverwrite", "yoloReportBtn"]) byId(id).disabled = busy;
+      for (const id of ["yoloCloseBtn", "yoloDirectoryBtn", "yoloVerifyBtn", "yoloOverwrite", "yoloReportBtn", "yoloClassmapBtn", "yoloClassmapFile"]) byId(id).disabled = busy;
       for (const input of byId("yoloDirectories").querySelectorAll("input,button")) input.disabled = busy;
-      byId("yoloWriteBtn").disabled = busy || !prepared || (prepared.existing > 0 && !byId("yoloOverwrite").checked);
-      byId("yoloDirectoryBtn").disabled = busy || !window.showDirectoryPicker;
+      byId("yoloWriteBtn").disabled = busy || !mapping || !prepared || (prepared.existing > 0 && !byId("yoloOverwrite").checked);
+      byId("yoloDirectoryBtn").disabled = busy || !mapping || !window.showDirectoryPicker;
     }
     function refresh() {
       if (busy || (prepared && viewer.data() === prepared.data && viewer.prefix() === prepared.prefix)) return;
       prepared = null;
-      render(core.analyze(viewer.data(), { actualSizes: viewer.actualSizes(), resolvePath }));
+      render(core.analyze(viewer.data(), { mapping, actualSizes: viewer.actualSizes(), resolvePath }));
       updateControls();
     }
     function markChanged() {
@@ -64,7 +68,7 @@
     function open() {
       prepared = null;
       refresh();
-      status(window.showDirectoryPicker ? "尚未核验目录写入权限；添加图片目录后可开始导出。" : "目录写入需要 Chrome 或 Edge。");
+      status(!mapping ? "请先加载本地 classmap.json，再核对标注和目录。" : window.showDirectoryPicker ? "尚未核验目录写入权限；添加图片目录后可开始导出。" : "目录写入需要 Chrome 或 Edge。");
       byId("yoloOverwrite").checked = false;
       if (!dialog.open) dialog.showModal();
     }
@@ -77,6 +81,25 @@
       if (dialog.open) { event.preventDefault(); event.stopImmediatePropagation(); }
     }, true);
     byId("yoloOverwrite").addEventListener("change", updateControls);
+    byId("yoloClassmapBtn").addEventListener("click", () => byId("yoloClassmapFile").click());
+    byId("yoloClassmapFile").addEventListener("change", event => {
+      const file = event.target.files[0];
+      event.target.value = "";
+      if (!file) return;
+      run(async () => {
+        prepared = null; mapping = null; mappingName = "";
+        try {
+          mapping = core.normalizeMapping(JSON.parse((await file.text()).replace(/^\uFEFF/, "")));
+          mappingName = file.name;
+        } catch (error) {
+          render(core.analyze(viewer.data(), { actualSizes: viewer.actualSizes(), resolvePath }));
+          throw new Error("本地 classmap 加载失败：" + error.message);
+        }
+        render(core.analyze(viewer.data(), { mapping, actualSizes: viewer.actualSizes(), resolvePath }));
+        status("已加载本地 “" + mappingName + "”，共 " + Object.keys(mapping).length + " 个类别；按原编号校验，不自动新增类别。");
+        if (roots.length) await verify();
+      });
+    });
     function match(path) {
       return roots.map(root => ({ root, parts: paths.relativePath(path, root.prefix) })).filter(item => item.parts).sort((a, b) => b.root.prefix.length - a.root.prefix.length)[0];
     }
@@ -118,12 +141,13 @@
     }
     async function verify() {
       prepared = null;
+      if (!mapping) { status("请先加载本地 classmap.json。"); return; }
       if (!roots.length) { refresh(); status("请先添加图片目录。"); return; }
       const original = viewer.data();
       if (!original) { refresh(); status("请先导入 JSON。"); return; }
       const data = structuredClone(original), prefix = viewer.prefix();
       const resolved = name => paths.sourcePath({ image: name, source: viewer.urlForPrefix(prefix, name) });
-      const initial = core.analyze(data, { resolvePath: resolved }), sizes = new Map(), failures = [], outputs = [], destinations = new Map();
+      const initial = core.analyze(data, { mapping, resolvePath: resolved }), sizes = new Map(), failures = [], outputs = [], destinations = new Map();
       await physicalRoots();
       for (const root of roots) if (await root.handle.queryPermission({ mode: "readwrite" }) !== "granted") throw new Error("目录 “" + root.handle.name + "” 缺少写入权限，请重新添加目录并允许写入。");
       let next = 0, completed = 0;
@@ -158,7 +182,7 @@
         }
       }
       await Promise.all(Array.from({ length: Math.min(4, initial.records.length) }, worker));
-      const result = core.analyze(data, { actualSizes: sizes, resolvePath: resolved });
+      const result = core.analyze(data, { mapping, actualSizes: sizes, resolvePath: resolved });
       result.issues.push(...failures);
       const abnormal = new Set(result.issues.filter(item => item.severity === "error").map(item => item.image));
       result.stats.abnormal = abnormal.size;
@@ -180,12 +204,12 @@
       finally { busy = false; updateControls(); }
     }
     byId("yoloDirectoryBtn").addEventListener("click", () => {
-      if (busy || !window.showDirectoryPicker || !viewer.data()) return;
+      if (busy || !mapping || !window.showDirectoryPicker || !viewer.data()) return;
       // Picker must be invoked directly within this click, before any asynchronous work.
       const picker = window.showDirectoryPicker({ id: "viz-yolo-export", mode: "readwrite" });
       run(async () => {
         const handle = await picker;
-        const result = core.analyze(viewer.data(), { resolvePath });
+        const result = core.analyze(viewer.data(), { mapping, resolvePath });
         const first = result.records.find(record => !match(record.path)) || result.records[0];
         if (!first) throw new Error("JSON 中没有图片。");
         for (const root of roots) if (await root.handle.isSameEntry(handle)) throw new Error("该目录已经添加，可直接修改原路径映射。");

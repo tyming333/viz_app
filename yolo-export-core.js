@@ -4,6 +4,17 @@
   root.YoloExportCore = api;
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   "use strict";
+  function normalizeMapping(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value) || !Object.keys(value).length) throw new Error('classmap 必须是非空的“类别编号: 类别名称”JSON 对象');
+    const mapping = Object.create(null), names = new Set();
+    for (const [id, name] of Object.entries(value)) {
+      if (!/^(0|[1-9]\d*)$/.test(id) || !Number.isSafeInteger(Number(id))) throw new Error("无效类别编号：" + id);
+      if (typeof name !== "string" || !name.trim()) throw new Error("类别 " + id + " 缺少有效名称");
+      if (names.has(name.trim())) throw new Error("类别名称重复：" + name.trim());
+      names.add(name.trim()); mapping[id] = name;
+    }
+    return mapping;
+  }
   function txtPath(path) {
     const normalized = String(path).replace(/\\/g, "/");
     if (normalized.split("/").some(part => part === "." || part === ".." || part.includes("\0"))) throw new Error("图片路径含无效目录段");
@@ -18,15 +29,24 @@
     return result;
   }
   function analyze(data, options = {}) {
-    const records = [], issues = [], mapping = Object.create(null), ids = new Map(), targets = new Map();
+    const records = [], issues = [], ids = new Map(), targets = new Map(), used = new Set();
+    let mapping = Object.create(null), mappingReady = false;
     const issue = (record, message, index = null, severity = "error") => {
       const item = { image: record?.name || "", object: index === null ? null : index + 1, severity, message };
       issues.push(item);
       if (record) record.issues.push(item);
     };
+    if (options.mapping === undefined || options.mapping === null) issue(null, "请先加载本地 classmap.json 类别映射", null, "pending");
+    else {
+      try {
+        mapping = normalizeMapping(options.mapping);
+        for (const [id, name] of Object.entries(mapping)) ids.set(name.trim(), Number(id));
+        mappingReady = true;
+      } catch (error) { issue(null, error.message); }
+    }
     if (!data || Array.isArray(data) || typeof data !== "object") {
       issue(null, "请先导入图片名到标注内容的 JSON 对象");
-      return { mapping, records, issues, stats: { images: 0, objects: 0, classes: 0, passed: 0, abnormal: 0, pending: 0 } };
+      return { mapping, mappingReady, records, issues, stats: { images: 0, objects: 0, classes: ids.size, usedClasses: 0, passed: 0, abnormal: 0, pending: 0 } };
     }
     let objectCount = 0;
     for (const [name, entry] of Object.entries(data)) {
@@ -57,20 +77,19 @@
       objects.forEach((obj, index) => {
         objectCount++;
         const labels = obj?.labels;
-        if (Array.isArray(labels)) for (const label of labels) {
-          if (typeof label === "string" && label.trim() && !ids.has(label.trim())) {
-            const id = ids.size; ids.set(label.trim(), id); mapping[id] = label.trim();
-          }
-        }
         const validLabel = Array.isArray(labels) && labels.length === 1 && typeof labels[0] === "string" && !!labels[0].trim();
         if (!validLabel) issue(record, "普通 YOLO 检测要求每个框恰好有一个非空字符串标签", index);
+        if (validLabel && mappingReady) {
+          if (!ids.has(labels[0].trim())) issue(record, "类别 “" + labels[0].trim() + "” 不在本地 classmap.json 中", index);
+          else used.add(labels[0].trim());
+        }
         try {
           const [left, top, right, bottom] = bounds(obj?.bbox);
           if (left < 0 || top < 0 || (record.width && right > record.width + 1e-6) || (record.height && bottom > record.height + 1e-6)) throw new Error("框坐标超出图片边界");
           record.objects.push({ index, label: validLabel ? labels[0].trim() : null, bounds: [left, top, right, bottom] });
         } catch (error) { issue(record, error.message, index); }
       });
-      if (record.width > 0 && record.height > 0 && !record.issues.some(item => item.severity === "error")) {
+      if (mappingReady && record.width > 0 && record.height > 0 && !record.issues.some(item => item.severity === "error")) {
         for (const obj of record.objects) {
           const [left, top, rawRight, rawBottom] = obj.bounds;
           const right = Math.min(record.width, rawRight), bottom = Math.min(record.height, rawBottom);
@@ -83,9 +102,9 @@
     }
     const abnormal = records.filter(record => record.issues.some(item => item.severity === "error")).length;
     const pending = records.filter(record => !record.verified).length;
-    return { mapping, records, issues, stats: { images: records.length, objects: objectCount, classes: ids.size,
-      passed: records.filter(record => record.verified && !record.issues.some(item => item.severity === "error")).length,
+    return { mapping, mappingReady, records, issues, stats: { images: records.length, objects: objectCount, classes: ids.size, usedClasses: used.size,
+      passed: records.filter(record => mappingReady && record.verified && !record.issues.some(item => item.severity === "error")).length,
       abnormal, pending } };
   }
-  return { analyze, txtPath, bounds };
+  return { analyze, normalizeMapping, txtPath, bounds };
 });
