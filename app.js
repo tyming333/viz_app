@@ -371,6 +371,7 @@
   }
 
   function recordUndoSnapshot() {
+    window.yoloExporter?.markChanged();
     if (!state.data) return;
     state.undoHistory.push(cloneData(state.data));
     scheduleDraftSave();
@@ -1053,6 +1054,7 @@
     if (jobId !== state.sizeScanJobId) return;
 
     state.sizeScanActive = false;
+    window.yoloExporter?.refresh();
     renderImageControls();
     setStatus("已完成图片尺寸读取 " + state.knownImageSizes.size + "/" + state.imageNames.length, 100);
   }
@@ -1232,6 +1234,7 @@
     state.batchPreview = false;
     state.batchOffset = 0;
     state.data = payload.data;
+    window.yoloExporter?.markChanged();
     scheduleDraftSave();
     state.imageNames = payload.imageNames;
     state.filteredImageNames = payload.imageNames.slice();
@@ -2209,6 +2212,7 @@
   }
 
   function renderFull() {
+    window.yoloExporter?.markChanged();
     renderBatchPreviewMode();
     renderImageControls();
     renderAll();
@@ -3406,6 +3410,16 @@
     batchPreview: () => state.batchPreview,
     readImage: name => readImageBlob(name, null)
   }));
+  window.addEventListener("DOMContentLoaded", () => {
+    window.yoloExporter = window.attachYoloExport({
+      data: () => state.data,
+      actualSizes: () => state.knownImageSizes,
+      imageUrl: imageUrl,
+      urlForPrefix: imageUrlForPrefix,
+      prefix: () => els.prefixInput.value,
+      status: setStatus
+    });
+  });
   renderFull();
   applyImageAdjustments();
   initializingViewer = false;

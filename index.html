@@ -5,12 +5,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>数据可视化工具</title>
     <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="./yolo-export.css" />
     <link rel="stylesheet" href="./shared/app-switcher.css" />
     <link rel="stylesheet" href="./attribute-annotator/attributes.css" />
     <script src="./shared/app-switcher.js" defer></script>
     <script src="./viewer-core.js" defer></script>
     <script src="./attribute-annotator/attributes-core.js" defer></script>
     <script src="./attribute-annotator/attributes.js" defer></script>
+    <script src="./yolo-export-core.js" defer></script>
+    <script src="./yolo-export.js" defer></script>
     <script src="./app.js" defer></script>
     <script src="./local-image-directory.js" defer></script>
     <script src="./crop-export.js" defer></script>
@@ -43,6 +46,7 @@
         <button id="editModeBtn" type="button" aria-pressed="false" title="开启标注编辑">编辑标注</button>
         <button id="copyJsonBtn" type="button" title="复制当前 JSON">复制</button>
         <button id="downloadJsonBtn" type="button" title="导出当前 JSON">导出 JSON</button>
+        <button id="exportYoloBtn" type="button" title="校验并在原图旁生成 YOLO TXT 和 classmap.json">导出YOLO</button>
         <button id="exportSelectedBtn" type="button" title="导出勾选的图片和 JSON">选择导出</button>
       </div>
     </header>
@@ -73,6 +77,7 @@
             <div id="progressBar"></div>
           </div>
           <p id="statusText" class="status">等待输入</p>
+          <button id="yoloValidationBtn" type="button" disabled>YOLO 校验：未导入</button>
         </section>
 
         <section class="panel list-panel">
