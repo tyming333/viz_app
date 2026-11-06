@@ -34,7 +34,7 @@ const server = http.createServer((req, res) => {
     if (error) { res.writeHead(404); res.end(); return; }
     res.setHeader("Content-Type", ({ ".html": "text/html", ".js": "text/javascript", ".css": "text/css" })[path.extname(file)] || "application/octet-stream");
     // Expose state only in the test server, so assertions inspect exported data too.
-    if (file === path.join(root, "app.js")) bytes = bytes.toString().replace(/\}\)\(\);\s*$/, "window.editModeTest = { state, exportText, loadJsonOnMainThread, selectObject, isObjectVisibleInOverlay, pickObjectAtPoint, getObjectColor };})();");
+    if (file === path.join(root, "app.js")) bytes = bytes.toString().replace(/\}\)\(\);\s*$/, "window.editModeTest = { state, exportText, loadJsonOnMainThread, selectObject, isObjectVisibleInOverlay, pickObjectAtPoint, getObjectColor, selectImage, undoLastChange };})();");
     res.end(bytes);
   });
 });
@@ -636,7 +636,7 @@ const server = http.createServer((req, res) => {
   await call("Page.captureScreenshot").then(result => fs.writeFileSync(path.join(artifacts,"yolo-export.png"),Buffer.from(result.data,"base64")));
   await click("yoloCloseBtn");
   await evaluate("const data=JSON.parse(editModeTest.exportText());const second=Object.keys(data)[1];data[second].width=1999;data[second].det.objects[0].labels=['乙','多标签'];editModeTest.loadJsonOnMainThread(JSON.stringify(data))");
-  await until(() => evaluate("document.getElementById('yoloValidationBtn').textContent.includes('异常 1')"));
+  await until(() => evaluate("document.getElementById('yoloValidationBtn').textContent.includes('待校验')"));
   await click("exportYoloBtn");
   await click("yoloVerifyBtn");
   await until(() => evaluate("!document.getElementById('yoloVerifyBtn').disabled"));
@@ -644,6 +644,36 @@ const server = http.createServer((req, res) => {
   await chooseFile('#yoloClassmapFile',invalidClassmap);
   await until(()=>evaluate("!document.getElementById('yoloClassmapBtn').disabled && document.getElementById('yoloExportStatus').textContent.includes('名称重复')"));
   assert.equal(await evaluate("document.getElementById('yoloWriteBtn').disabled && document.getElementById('yoloDirectoryBtn').disabled && document.getElementById('yoloClassmapStatus').textContent.includes('未加载')"),true,"malformed local mappings invalidate the previous mapping and block export");
+  await click("yoloCloseBtn");
+
+  await evaluate(`(() => {
+    const data = {};
+    for (const suffix of ['first', 'second']) data[location.origin + '/test-image.png?' + suffix] = {det:{objects:[{bbox:[100,100,200,100,200,200,100,200],labels:['shared'],attrs:{}}]}};
+    editModeTest.loadJsonOnMainThread(JSON.stringify(data));
+    window.analysisCalls = 0;
+    const analyze = YoloExportCore.analyze;
+    YoloExportCore.analyze = function(...args) { analysisCalls++; return analyze(...args); };
+  })()`);
+  await until(() => evaluate("document.getElementById('mainImage').naturalWidth===2000"));
+  await until(() => evaluate("editModeTest.state.imageNames[0]?.endsWith('?first') && document.getElementById('mainImage').complete"));
+  await evaluate("window.untouchedEntry = editModeTest.state.data[editModeTest.state.imageNames[1]]");
+  assert.equal(await evaluate("editModeTest.state.sizeScanActive"), false, "import does not start a full image scan");
+  assert.equal(await evaluate("editModeTest.state.knownImageSizes.size < 2"), true, "unvisited image dimensions remain unknown until requested");
+  await click("scanImageSizesBtn");
+  await until(() => evaluate("!editModeTest.state.sizeScanActive && editModeTest.state.knownImageSizes.size===2"));
+  await evaluate("editModeTest.state.editMode=true;document.getElementById('editModeBtn').setAttribute('aria-pressed','true')");
+  // Enable actual controls through the public toggle.
+  await click("editModeBtn"); await click("editModeBtn");
+  await click("addRectangleBtn");
+  assert.equal(await evaluate("editModeTest.state.labelOptions.includes('new_object')"), true, "new labels update incrementally");
+  await evaluate("editModeTest.selectImage(editModeTest.state.imageNames[1]);editModeTest.undoLastChange()");
+  assert.equal(await evaluate("editModeTest.state.currentImage===editModeTest.state.imageNames[0] && editModeTest.state.data[editModeTest.state.imageNames[0]].det.objects.length===1"), true, "cross-image undo restores and selects the edited image");
+  assert.equal(await evaluate("editModeTest.state.data[editModeTest.state.imageNames[1]]===untouchedEntry"), true, "undo preserves untouched image objects");
+  assert.deepEqual(await evaluate("editModeTest.state.labelOptions"), ['shared'], "undo removes the last use of a label while retaining shared labels");
+  await pause(350);
+  assert.equal(await evaluate("analysisCalls"), 0, "closed YOLO dialog does not analyze after import, scanning or editing");
+  await click("exportYoloBtn");
+  assert.equal(await evaluate("analysisCalls > 0"), true, "opening YOLO still analyzes all data");
   await click("yoloCloseBtn");
 
   assert.deepEqual(exceptions, []);

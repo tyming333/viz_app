@@ -53,7 +53,13 @@
       byId("yoloWriteBtn").disabled = busy || !mapping || !prepared || (prepared.existing > 0 && !byId("yoloOverwrite").checked);
       byId("yoloDirectoryBtn").disabled = busy || !mapping || !window.showDirectoryPicker;
     }
+    function showPending() {
+      badge.disabled = !viewer.data();
+      badge.textContent = viewer.data() ? "YOLO 校验：待校验 · 查看" : "YOLO 校验：未导入";
+      badge.title = "打开后校验全部数据，导出前会再次校验";
+    }
     function refresh() {
+      if (!dialog.open) { showPending(); return; }
       if (busy || (prepared && viewer.data() === prepared.data && viewer.prefix() === prepared.prefix)) return;
       prepared = null;
       render(core.analyze(viewer.data(), { mapping, actualSizes: viewer.actualSizes(), resolvePath }));
@@ -63,9 +69,11 @@
       prepared = null;
       updateControls();
       clearTimeout(timer);
-      timer = setTimeout(refresh, 250);
+      showPending();
+      if (dialog.open) timer = setTimeout(refresh, 250);
     }
     function open() {
+      if (!dialog.open) dialog.showModal();
       prepared = null;
       refresh();
       status(!mapping ? "请先加载本地 classmap.json，再核对标注和目录。" : window.showDirectoryPicker ? "尚未核验目录写入权限；添加图片目录后可开始导出。" : "目录写入需要 Chrome 或 Edge。");

@@ -224,6 +224,7 @@
     labelZoomSize: 1024
   };
 
+  const labelCounts = new Map();
   const preloadImages = new Map();
   let imageWorker = null;
   let loadingFileName = null;
@@ -395,7 +396,7 @@
     window.yoloExporter?.markChanged();
     if (!state.data) return;
     draftDataRevision += 1;
-    state.undoHistory.push(cloneData(state.data));
+    state.undoHistory.push({ image: state.currentImage, entry: cloneData(state.data[state.currentImage]), objectIndex: state.selectedObjectIndex });
     scheduleDraftSave();
   }
 
@@ -443,7 +444,11 @@
       setStatus("没有可撤销的操作", 0);
       return false;
     }
-    state.data = previous;
+    state.data[previous.image] = previous.entry;
+    refreshImageMeta(previous.image);
+    selectImage(previous.image, { scrollList: true });
+    state.selectedObjectIndex = previous.objectIndex;
+    window.yoloExporter?.markChanged();
     draftDataRevision += 1;
     scheduleDraftSave();
     state.pendingKeypointPlacement = null;
@@ -718,7 +723,11 @@
 
   function refreshImageMeta(name) {
     if (!name) return;
-    state.imageMeta.set(name, buildImageMeta(name));
+    const previous = state.imageMeta.get(name);
+    const next = buildImageMeta(name);
+    for (const label of previous?.labels || []) updateLabelCount(label, -1);
+    for (const label of next.labels) updateLabelCount(label, 1);
+    state.imageMeta.set(name, next);
   }
 
   function labelOptionText(value) {
@@ -861,8 +870,21 @@
     renderLabelFilterSuggestions();
   }
 
+  function updateLabelCount(label, delta) {
+    const count = (labelCounts.get(label) || 0) + delta;
+    if (count > 0) labelCounts.set(label, count);
+    else labelCounts.delete(label);
+  }
+
   function refreshLabelOptions() {
-    renderLabelOptions(collectDataLabels(state.data));
+    const unique = new Map();
+    for (const label of labelCounts.keys()) {
+      const key = labelValueKey(label);
+      if (!unique.has(key)) unique.set(key, label);
+    }
+    const labels = Array.from(unique.values()).sort((a, b) => a.localeCompare(b, "zh-CN", { numeric: true }));
+    if (labels.length === state.labelOptions.length && labels.every((label, index) => label === state.labelOptions[index])) return;
+    renderLabelOptions(labels);
   }
 
   function setKnownImageSize(name, width, height) {
@@ -984,7 +1006,10 @@
   function updateKnownSizeText() {
     const count = state.knownImageSizes.size + "/" + state.imageNames.length;
     els.knownSizeText.textContent = "尺寸已知 " + count;
-    els.knownSizeText.title = "宽高筛选基于已知图像尺寸 " + count;
+    els.knownSizeText.title = "宽高筛选基于已知图像尺寸 " + count + "；可点击读取全部尺寸补全";
+    const scanButton = document.getElementById("scanImageSizesBtn");
+    scanButton.disabled = !state.imageNames.length;
+    scanButton.textContent = state.sizeScanActive ? "停止读取" : "读取全部尺寸";
   }
 
   function cancelImageSizeScan() {
@@ -1029,7 +1054,8 @@
   }
 
   async function startImageSizeScan() {
-    const names = state.imageNames.slice();
+    const names = state.imageNames.filter(name => !state.knownImageSizes.has(name));
+    let lastRefresh = 0;
     const jobId = state.sizeScanJobId + 1;
     const prefix = els.prefixInput.value;
     const concurrency = Math.min(6, names.length);
@@ -1063,11 +1089,12 @@
         }
 
         state.sizeScanCompleted += 1;
-        updateKnownSizeText();
-        if (hasSizeFilters() && (state.sizeScanCompleted % 20 === 0 || state.sizeScanCompleted === state.sizeScanTotal)) {
-          renderImageControls();
+        if (performance.now() - lastRefresh >= 500 || state.sizeScanCompleted === state.sizeScanTotal) {
+          lastRefresh = performance.now();
+          updateKnownSizeText();
+          if (hasSizeFilters()) renderImageControls();
+          updateImageSizeScanStatus();
         }
-        updateImageSizeScanStatus();
       }
     }
 
@@ -1082,6 +1109,15 @@
     renderImageControls();
     setStatus("已完成图片尺寸读取 " + state.knownImageSizes.size + "/" + state.imageNames.length, 100);
   }
+
+  document.getElementById("scanImageSizesBtn").addEventListener("click", () => {
+    if (state.sizeScanActive) {
+      cancelImageSizeScan();
+      updateKnownSizeText();
+      renderImageControls();
+      setStatus("已停止读取图片尺寸", 100);
+    } else startImageSizeScan();
+  });
 
   function clearFilters() {
     els.imageFilter.value = "";
@@ -1264,6 +1300,10 @@
     state.imageNames = payload.imageNames;
     state.filteredImageNames = payload.imageNames.slice();
     state.imageMeta = new Map(Object.entries(payload.meta));
+    labelCounts.clear();
+    for (const meta of state.imageMeta.values()) {
+      for (const label of meta.labels) updateLabelCount(label, 1);
+    }
     renderLabelOptions(payload.labels);
     state.knownImageSizes.clear();
     preloadImages.clear();
@@ -1275,18 +1315,7 @@
     setStatus("已加载 " + state.imageNames.length + " 张图片，" + payload.objectTotal + " 个 objects", 70);
     renderImageControls();
     selectImage(firstImage);
-    state.sizeScanActive = state.imageNames.length > 0;
-    state.sizeScanCompleted = 0;
-    state.sizeScanTotal = state.imageNames.length;
-    window.setTimeout(startImageSizeScan, 0);
-    if (state.imageNames.length) {
-      setStatus("正在读取图片尺寸... 0/" + state.imageNames.length, 70);
-      return;
-    }
-    if (state.imageNames.length) {
-      setStatus("正在读取图片尺寸... 0/" + state.imageNames.length, 70);
-    }
-    setStatus("已加载 " + state.imageNames.length + " 张图片，" + payload.objectTotal + " 个 objects", 100);
+    updateKnownSizeText();
   }
 
   function loadJsonOnMainThread(text) {
