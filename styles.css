@@ -1503,15 +1503,21 @@ textarea {
 
 .sidebar .filter-note {
   min-width: 0;
-  flex-wrap: nowrap;
-  white-space: nowrap;
+  flex-direction: column;
+  align-items: stretch;
 }
 
 .sidebar #knownSizeText {
-  flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+}
+
+.sidebar .filter-actions {
+  flex-wrap: wrap;
+}
+
+.sidebar .filter-actions #imageCount {
+  margin-left: auto;
 }
 
 .sidebar .batch-progress-panel {
