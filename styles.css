@@ -1732,3 +1732,10 @@ textarea {
   padding: 0 5px;
   font-size: var(--font-body);
 }
+
+.filter-feedback {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: var(--font-meta);
+  overflow-wrap: anywhere;
+}

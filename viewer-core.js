@@ -127,29 +127,29 @@
     }));
   }
 
-  function matchesLabelFilter(labels, exactLabel, fuzzyText) {
-    const items = Array.isArray(labels) ? labels : [];
-    const exactLabels = (Array.isArray(exactLabel) ? exactLabel : [exactLabel])
-      .map(normalizeLabel)
-      .filter(Boolean);
-    const exactKeys = new Set(exactLabels.map(labelKey));
+  function createLabelMatcher(exactLabel, fuzzyText) {
+    const exactKeys = new Set((Array.isArray(exactLabel) ? exactLabel : [exactLabel])
+      .map(normalizeLabel).filter(Boolean).map(labelKey));
     const fuzzyKey = labelKey(fuzzyText);
+    const includeNegative = exactKeys.has(labelKey(NEGATIVE_LABEL_FILTER));
+    // Most images reuse the same few labels. Normalize and match each distinct label once.
+    const cache = new Map();
+    return function matchesLabels(labels) {
+      const items = Array.isArray(labels) ? labels : [];
+      if (!exactKeys.size && !fuzzyKey) return true;
+      if (exactKeys.size && includeNegative && !items.some(label => normalizeLabel(label) !== "")) return true;
+      return items.some(label => {
+        if (!cache.has(label)) {
+          const key = labelKey(label);
+          cache.set(label, exactKeys.size ? exactKeys.has(key) : key.includes(fuzzyKey));
+        }
+        return cache.get(label);
+      });
+    };
+  }
 
-    // Dropdown selections use OR matching; free text remains a fuzzy fallback.
-    if (exactKeys.size) {
-      if (exactKeys.has(labelKey(NEGATIVE_LABEL_FILTER)) && !items.some(function hasNonEmptyLabel(label) {
-        return normalizeLabel(label) !== "";
-      })) return true;
-      return items.some(function matchesExact(label) {
-        return exactKeys.has(labelKey(label));
-      });
-    }
-    if (fuzzyKey) {
-      return items.some(function matchesFuzzy(label) {
-        return labelKey(label).includes(fuzzyKey);
-      });
-    }
-    return true;
+  function matchesLabelFilter(labels, exactLabel, fuzzyText) {
+    return createLabelMatcher(exactLabel, fuzzyText)(labels);
   }
 
   function matchesOverlayLabelFilter(labels, exactLabel, fuzzyText, showAllObjects) {
@@ -432,6 +432,7 @@
     filterLabelOptions,
     orderLabelOptions,
     matchesLabelFilter,
+    createLabelMatcher,
     matchesOverlayLabelFilter,
     isBboxContained,
     firstFilteredImageName,

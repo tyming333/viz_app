@@ -13,6 +13,7 @@
     filterLabelOptions,
     orderLabelOptions,
     matchesLabelFilter,
+    createLabelMatcher,
     matchesOverlayLabelFilter,
     isBboxContained,
     firstFilteredImageName,
@@ -226,6 +227,7 @@
     labelZoomSize: 1024
   };
 
+  let filterJobId = 0, filtering = false;
   const labelCounts = new Map();
   const preloadImages = new Map();
   let imageWorker = null;
@@ -981,16 +983,16 @@
     return Math.max(0.1, Math.min(4, value));
   }
 
-  function getVisibleImageNames() {
+  function createImageFilter() {
     const filters = state.appliedFilters;
     const nameFilter = filters.image.trim().toLowerCase().replace(/\\/g, "/");
-    const hasLabelFilter = filters.labelExact.length > 0 || filters.label.trim() !== "";
+    const matchLabels = createLabelMatcher(filters.labelExact, filters.label);
     const widthMin = filters.widthMin === "" ? null : Number(filters.widthMin);
     const widthMax = filters.widthMax === "" ? null : Number(filters.widthMax);
     const heightMin = filters.heightMin === "" ? null : Number(filters.heightMin);
     const heightMax = filters.heightMax === "" ? null : Number(filters.heightMax);
 
-    return state.imageNames.filter(function filterImage(name) {
+    return function filterImage(name) {
       const meta = state.imageMeta.get(name);
       if (nameFilter) {
         if (!meta) return false;
@@ -999,7 +1001,7 @@
           if (path !== nameFilter && path.slice(path.lastIndexOf("/") + 1) !== nameFilter) return false;
         } else if (!path.includes(nameFilter)) return false;
       }
-      if (!meta || (hasLabelFilter && !matchesLabelFilter(meta.labels, filters.labelExact, filters.label))) return false;
+      if (!meta || !matchLabels(meta.labels)) return false;
       if (widthMin !== null || widthMax !== null || heightMin !== null || heightMax !== null) {
         const size = state.knownImageSizes.get(name);
         if (!size) return false;
@@ -1009,7 +1011,31 @@
         if (heightMax !== null && size.height > heightMax) return false;
       }
       return true;
-    });
+    };
+  }
+
+  function getVisibleImageNames() {
+    return state.imageNames.filter(createImageFilter());
+  }
+
+  function cancelFiltering() {
+    filterJobId += 1;
+    filtering = false;
+    els.applyFiltersBtn.disabled = false;
+    els.applyFiltersBtn.textContent = "确定";
+    els.imageList.setAttribute("aria-busy", "false");
+  }
+
+  function updateFilterFeedback() {
+    const filters = state.appliedFilters;
+    const parts = [];
+    if (filters.image.trim()) parts.push("图片名" + (filters.imageMode === "exact" ? "精确" : "包含") + "：" + filters.image.trim());
+    if (filters.labelExact.length) parts.push("labels：" + filters.labelExact.map(labelOptionText).join("、"));
+    else if (filters.label.trim()) parts.push("labels 包含：" + filters.label.trim());
+    if ([filters.widthMin, filters.widthMax, filters.heightMin, filters.heightMax].some(value => String(value).trim() !== "")) parts.push("宽高筛选（仅已知尺寸）");
+    const output = document.getElementById("filterStatus");
+    output.textContent = (parts.length ? "筛选已生效：" : "全部图片：") + state.filteredImageNames.length + "/" + state.imageNames.length
+      + (parts.length ? " · " + parts.join("；") : "");
   }
 
   function updateKnownSizeText() {
@@ -1129,6 +1155,7 @@
   });
 
   function clearFilters() {
+    cancelFiltering();
     els.imageFilter.value = "";
     els.imageMatchMode.value = "contains";
     els.labelFilter.value = "";
@@ -1149,7 +1176,9 @@
     renderAnnotationOverlays();
   }
 
-  function applyFilters() {
+  async function applyFilters() {
+    cancelFiltering();
+    const jobId = filterJobId;
     setLabelFilterMenuOpen(false);
     setLabelSelectOpen(false);
     // Selected labels use OR matching; without selections, the typed text keeps fuzzy matching.
@@ -1164,7 +1193,30 @@
       heightMax: els.heightMaxFilter.value
     };
     if (state.batchPreview) state.batchOffset = 0;
-    renderImageControls();
+    const names = state.imageNames;
+    if (names.length > 10000) {
+      filtering = true;
+      els.applyFiltersBtn.disabled = true;
+      els.applyFiltersBtn.textContent = "筛选中…";
+      els.imageList.setAttribute("aria-busy", "true");
+      const feedback = document.getElementById("filterStatus");
+      feedback.textContent = "正在筛选：0/" + names.length;
+      const matches = [], predicate = createImageFilter();
+      const revision = draftDataRevision;
+      // Yield between bounded batches so progress is painted and controls stay responsive.
+      for (let start = 0; start < names.length; start += 8192) {
+        await new Promise(resolve => window.setTimeout(resolve, 0));
+        if (jobId !== filterJobId) return;
+        const end = Math.min(start + 8192, names.length);
+        for (let i = start; i < end; i += 1) if (predicate(names[i])) matches.push(names[i]);
+        feedback.textContent = "正在筛选：" + end + "/" + names.length;
+      }
+      if (revision !== draftDataRevision) return applyFilters();
+      cancelFiltering();
+      renderImageControls(matches);
+    } else {
+      renderImageControls();
+    }
     selectImage(firstFilteredImageName(state.filteredImageNames), { scrollList: true });
     renderBoxVisibilityToggle();
     refreshLabelZoom();
@@ -1258,6 +1310,7 @@
         clearUndoHistory();
         state.batchPreview = false;
         state.batchOffset = 0;
+        cancelFiltering();
         state.data = null;
         state.imageNames = [];
         state.filteredImageNames = [];
@@ -1300,6 +1353,7 @@
   }
 
   function applyLoadedPayload(payload) {
+    cancelFiltering();
     cancelImageSizeScan();
     clearUndoHistory();
     state.batchPreview = false;
@@ -1330,6 +1384,7 @@
   }
 
   function loadJsonOnMainThread(text) {
+    cancelFiltering();
     try {
       setStatus("解析 JSON...", 10);
       cancelImageSizeScan();
@@ -1385,17 +1440,19 @@
     setStatus("准备解析 JSON...", 2);
   }
 
-  function renderImageControls() {
+  function renderImageControls(resultNames) {
+    if (filtering) return;
     const filters = state.appliedFilters;
     document.getElementById("filterModeIndicator").hidden = !state.data || !(filters.image.trim()
       || hasAppliedLabelFilter()
       || [filters.widthMin, filters.widthMax, filters.heightMin, filters.heightMax].some(value => String(value).trim() !== ""));
-    const visibleNames = getVisibleImageNames();
+    const visibleNames = Array.isArray(resultNames) ? resultNames : getVisibleImageNames();
     const batchItemsChanged = visibleNames.length !== state.filteredImageNames.length
       || visibleNames.some(function hasChanged(name, index) {
         return name !== state.filteredImageNames[index];
       });
     state.filteredImageNames = visibleNames;
+    updateFilterFeedback();
     els.imageCount.textContent = visibleNames.length + "/" + state.imageNames.length;
     updateKnownSizeText();
     imageListView.setItems(visibleNames, visibleNames.indexOf(state.currentImage));

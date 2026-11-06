@@ -684,6 +684,30 @@ const server = http.createServer((req, res) => {
   assert.equal(await evaluate("analysisCalls > 0"), true, "opening YOLO still analyzes all data");
   await click("yoloCloseBtn");
 
+  await evaluate(`(() => {
+    const data = {};
+    for (let i=0; i<24000; i++) data[location.origin+'/test-image.png?large='+i] = {det:{objects:[{bbox:[100,100,200,100,200,200,100,200],labels:[i%2?'keep':'other'],attrs:{}}]}};
+    editModeTest.loadJsonOnMainThread(JSON.stringify(data));
+  })()`);
+  await until(() => evaluate("editModeTest.state.imageNames.length===24000"));
+  assert.equal(await evaluate(`(() => {
+    document.getElementById('clearFiltersBtn').click();
+    document.getElementById('labelFilter').value='KEEP';
+    document.getElementById('applyFiltersBtn').click();
+    return document.getElementById('filterStatus').textContent.includes('正在筛选') && document.getElementById('imageList').getAttribute('aria-busy')==='true';
+  })()`), true, "large label filtering reports progress before processing completes");
+  await until(() => evaluate("!document.getElementById('applyFiltersBtn').disabled"));
+  assert.equal(await evaluate("editModeTest.state.filteredImageNames.length"), 12000, "chunked label search produces all matches");
+  assert.equal(await evaluate("document.getElementById('filterStatus').textContent.includes('筛选已生效：12000/24000') && document.getElementById('filterStatus').textContent.includes('KEEP')"), true, "completed filtering keeps its criteria and count visible");
+  await evaluate("document.getElementById('labelFilter').value='other';document.getElementById('applyFiltersBtn').click();document.getElementById('clearFiltersBtn').click()");
+  await pause(100);
+  assert.equal(await evaluate("editModeTest.state.filteredImageNames.length"), 24000, "clearing cancels outstanding filtering so stale results cannot replace the list");
+
+  await evaluate("document.getElementById('labelFilter').value='keep';document.getElementById('applyFiltersBtn').click();editModeTest.loadJsonOnMainThread(JSON.stringify({newImage:{det:{objects:[]}}}))");
+  await until(() => evaluate("editModeTest.state.imageNames.length===1 && !document.getElementById('applyFiltersBtn').disabled"));
+  await pause(100);
+  assert.equal(await evaluate("editModeTest.state.filteredImageNames.length"), 0, "new import cancels previous filtering and never displays stale names");
+
   assert.deepEqual(exceptions, []);
   console.log("PASS: default lock, box/handle/edge/keypoint gestures, enabled editing, undo, controls, shortcuts, pending placement, desktop/mobile screenshots");
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => {

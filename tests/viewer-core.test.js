@@ -262,3 +262,24 @@ test("calculates object-fit contain transforms for batch preview overlays", () =
   });
   assert.equal(getContainTransform?.(0, 100, 100, 100), null);
 });
+
+test("compiled label matchers preserve exact OR, fuzzy, negative and empty semantics", () => {
+  const { createLabelMatcher, NEGATIVE_LABEL_FILTER } = require("../viewer-core.js");
+  const fixtures = [[], [""], ["螺母"], ["ABC", "abc"], ["def", "螺母"], [null]];
+  for (const [exact, fuzzy, expected] of [
+    [[], "", [true, true, true, true, true, true]],
+    [[], "B", [false, false, false, true, false, false]],
+    [["abc", "螺母"], "ignored", [false, false, true, true, true, false]],
+    [[NEGATIVE_LABEL_FILTER], "", [true, true, false, false, false, true]],
+    [[NEGATIVE_LABEL_FILTER, "abc"], "", [true, true, false, true, false, true]]
+  ]) {
+    const compiled = createLabelMatcher(exact, fuzzy);
+    assert.deepEqual(fixtures.map(compiled), expected);
+    assert.deepEqual(fixtures.map(compiled), expected);
+  }
+  const exact = createLabelMatcher(["ABC", "螺母"], "ignored");
+  assert.equal(exact([" abc "]), true);
+  assert.equal(exact(["abc123"]), false);
+  assert.equal(createLabelMatcher([], "螺")(["螺母"]), true);
+  assert.equal(createLabelMatcher([NEGATIVE_LABEL_FILTER], "")([]), true);
+});
