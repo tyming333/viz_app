@@ -209,7 +209,12 @@ const server = http.createServer((req, res) => {
     const before={field:field.offsetHeight,list:list.offsetHeight,name:name.offsetHeight};
     const options=()=>Array.from(document.querySelectorAll('#labelSelectMenu button[data-label-value]')).map(button=>button.dataset.labelValue);
     const originalOrder=options();
+    document.getElementById('labelSelectButton').click();
+    const menu=document.getElementById('labelSelectMenu'), initial=menu.getBoundingClientRect();
+    if(Math.abs(initial.left-document.querySelector('.sidebar').getBoundingClientRect().right)>1 || Math.abs(initial.top-document.getElementById('labelSelectButton').getBoundingClientRect().top)>1 || Math.abs(initial.bottom-(innerHeight-4))>1) throw Error('Label menu is not aligned to the canvas boundary and viewport bottom');
+
     for(const label of editModeTest.state.labelOptions) document.querySelector('#labelSelectMenu button[data-label-value="'+label+'"]').click();
+    if(Math.abs(menu.getBoundingClientRect().top-initial.top)>1) throw Error('Selecting labels moved the menu');
     if(JSON.stringify(options())!==JSON.stringify(originalOrder)) throw Error('Selecting labels reordered the dropdown');
     if(!editModeTest.state.labelOptions.every(label=>document.querySelector('#labelSelectMenu button[data-label-value="'+label+'"]').getAttribute('aria-selected')==='true')) throw Error('Selected labels are not checked');
     const grew=field.offsetHeight>before.field && list.offsetHeight<before.list && name.offsetHeight===before.name && field.scrollWidth===field.clientWidth;

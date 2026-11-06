@@ -778,9 +778,23 @@
     return option;
   }
 
+  function positionLabelMenu(menu, anchor, opening) {
+    const edge = document.querySelector(".sidebar").getBoundingClientRect().right;
+    const width = Math.min(320, Math.max(0, window.innerWidth - edge - 4));
+    // Preserve the initial top while selected chips change the sidebar's layout.
+    if (opening || !menu.style.top) menu.style.top = Math.max(4, Math.min(anchor.getBoundingClientRect().top, window.innerHeight - 80)) + "px";
+    menu.style.left = Math.min(edge, Math.max(0, window.innerWidth - width)) + "px";
+    menu.style.width = width + "px";
+  }
+  window.addEventListener("resize", () => {
+    if (!els.labelSelectMenu.hidden) positionLabelMenu(els.labelSelectMenu, els.labelSelectButton, false);
+    if (!els.labelFilterMenu.hidden) positionLabelMenu(els.labelFilterMenu, els.labelFilterField || els.labelFilter, false);
+  });
+
   function setLabelFilterMenuOpen(open) {
     const nextOpen = !!open && !!state.data;
     els.labelFilter.setAttribute("aria-expanded", String(nextOpen));
+    if (nextOpen) positionLabelMenu(els.labelFilterMenu, els.labelFilter, els.labelFilterMenu.hidden);
     els.labelFilterMenu.hidden = !nextOpen;
   }
 
@@ -825,6 +839,7 @@
     const nextOpen = !!open && !els.labelSelectButton.disabled;
     els.labelSelect.classList.toggle("is-open", nextOpen);
     els.labelSelectButton.setAttribute("aria-expanded", String(nextOpen));
+    if (nextOpen) positionLabelMenu(els.labelSelectMenu, els.labelSelectButton, !wasOpen);
     els.labelSelectMenu.hidden = !nextOpen;
     if (nextOpen && !wasOpen) els.labelSelectMenu.scrollTop = 0;
   }

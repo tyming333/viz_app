@@ -1739,3 +1739,16 @@ textarea {
   font-size: var(--font-meta);
   overflow-wrap: anywhere;
 }
+
+#labelSelectMenu,
+#labelFilterMenu {
+  position: fixed;
+  z-index: 50;
+  right: auto;
+  bottom: 4px;
+  min-width: 0;
+  max-width: none;
+  max-height: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
