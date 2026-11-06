@@ -94,7 +94,13 @@
           <div class="filter-layout">
             <div class="filter-stack">
               <div class="filter-text-row">
-              <input id="imageFilter" type="search" placeholder="筛选图片名" />
+              <div class="image-search-field">
+                <input id="imageFilter" type="search" placeholder="图片名，回车搜索" aria-label="筛选图片名" />
+                <select id="imageMatchMode" aria-label="图片名匹配方式" title="包含：匹配文件名或路径中的文字；精确：匹配完整文件名（含扩展名）或完整路径。不区分大小写。">
+                  <option value="contains">包含</option>
+                  <option value="exact">精确</option>
+                </select>
+              </div>
               <div id="labelFilterCombobox" class="label-filter-combobox">
                 <div id="labelFilterField" class="label-filter-field">
                   <div id="labelFilterSelections" class="label-filter-selections"></div>

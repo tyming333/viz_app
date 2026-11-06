@@ -470,6 +470,13 @@ const server = http.createServer((req, res) => {
       return put.apply(this, arguments);
     };
   })()`);
+  assert.equal(await evaluate("document.getElementById('imageMatchMode').value"), 'contains');
+  await evaluate("document.getElementById('imageFilter').value='TEST-IMAGE';document.getElementById('applyFiltersBtn').click()");
+  assert.equal(await evaluate("editModeTest.state.filteredImageNames.length"), 2, "contains finds every partial filename match ignoring case");
+  await evaluate("document.getElementById('imageMatchMode').value='exact';document.getElementById('imageMatchMode').dispatchEvent(new Event('change',{bubbles:true}))");
+  assert.equal(await evaluate("editModeTest.state.filteredImageNames.length"), 0, "exact excludes partial filenames and switching mode applies immediately");
+  await evaluate("document.getElementById('imageFilter').value=editModeTest.state.imageNames[0].split('/').pop().toUpperCase();document.getElementById('applyFiltersBtn').click()");
+  assert.equal(await evaluate("editModeTest.state.filteredImageNames.length"), 1, "exact accepts the complete displayed filename without its directory");
   await evaluate("document.getElementById('imageFilter').value=editModeTest.state.currentImage;document.getElementById('imageFilter').dispatchEvent(new Event('input',{bubbles:true}));document.getElementById('applyFiltersBtn').click()");
   await until(() => evaluate("document.getElementById('attrsDraftStatus').textContent.includes('已自动保存')"));
   assert.equal(await evaluate("editModeTest.state.filteredImageNames.length"), 1, "image-name search returns the selected image");
@@ -483,6 +490,7 @@ const server = http.createServer((req, res) => {
   await until(() => evaluate("!!window.editModeTest && !!editModeTest.state.data && document.getElementById('mainImage').naturalWidth===2000"));
   assert.equal(await exported(), edited, "reload restores the current tab's annotation data");
   assert.equal(await evaluate("editModeTest.state.showBoxes"), false, "reload retains display settings");
+  assert.equal(await evaluate("document.getElementById('imageMatchMode').value"), 'exact', "reload retains filename match mode");
   assert.deepEqual(await evaluate("({filter:editModeTest.state.appliedFilters.label,selection:editModeTest.state.selectedObjectIndex})"), {filter:"edited",selection:0}, "reload restores the filter and selection");
   assert.equal(await evaluate("(() => {const s=editModeTest.state,c=document.getElementById('canvasShell'),zoom=Math.min(1,(c.clientWidth-24)/2000,(c.clientHeight-24)/1500);return !s.labelZoom && s.zoom===zoom && s.panX===Math.round((c.clientWidth-2000*zoom)/2) && s.panY===Math.round((c.clientHeight-1500*zoom)/2);})()"), true, "reload fits the entire image to the canvas instead of restoring the previous box focus or zoom");
   const currentUrl = await evaluate("location.href");

@@ -53,6 +53,7 @@
     statusText: document.getElementById("statusText"),
     imageCount: document.getElementById("imageCount"),
     imageFilter: document.getElementById("imageFilter"),
+    imageMatchMode: document.getElementById("imageMatchMode"),
     labelFilter: document.getElementById("labelFilter"),
     labelFilterCombobox: document.getElementById("labelFilterCombobox"),
     labelFilterSelections: document.getElementById("labelFilterSelections"),
@@ -166,6 +167,7 @@
     filteredImageNames: [],
     appliedFilters: {
       image: "",
+      imageMode: "contains",
       label: "",
       labelExact: [],
       widthMin: "",
@@ -332,6 +334,7 @@
           state.appliedFilters = { ...state.appliedFilters, ...saved.filters, labelExact: Array.isArray(saved.filters.labelExact) ? saved.filters.labelExact : [] };
           state.labelSelections = state.appliedFilters.labelExact.slice();
           els.imageFilter.value = saved.filters.image || "";
+          els.imageMatchMode.value = saved.filters.imageMode === "exact" ? "exact" : "contains";
           els.labelFilter.value = saved.filters.label || "";
           ["widthMin", "widthMax", "heightMin", "heightMax"].forEach(key => { els[key + "Filter"].value = saved.filters[key] ?? ""; });
           state.filteredImageNames = getVisibleImageNames();
@@ -980,7 +983,7 @@
 
   function getVisibleImageNames() {
     const filters = state.appliedFilters;
-    const nameFilter = filters.image.trim().toLowerCase();
+    const nameFilter = filters.image.trim().toLowerCase().replace(/\\/g, "/");
     const hasLabelFilter = filters.labelExact.length > 0 || filters.label.trim() !== "";
     const widthMin = filters.widthMin === "" ? null : Number(filters.widthMin);
     const widthMax = filters.widthMax === "" ? null : Number(filters.widthMax);
@@ -989,7 +992,13 @@
 
     return state.imageNames.filter(function filterImage(name) {
       const meta = state.imageMeta.get(name);
-      if (nameFilter && (!meta || !meta.nameLower.includes(nameFilter))) return false;
+      if (nameFilter) {
+        if (!meta) return false;
+        const path = meta.nameLower.replace(/\\/g, "/");
+        if (filters.imageMode === "exact") {
+          if (path !== nameFilter && path.slice(path.lastIndexOf("/") + 1) !== nameFilter) return false;
+        } else if (!path.includes(nameFilter)) return false;
+      }
       if (!meta || (hasLabelFilter && !matchesLabelFilter(meta.labels, filters.labelExact, filters.label))) return false;
       if (widthMin !== null || widthMax !== null || heightMin !== null || heightMax !== null) {
         const size = state.knownImageSizes.get(name);
@@ -1121,6 +1130,7 @@
 
   function clearFilters() {
     els.imageFilter.value = "";
+    els.imageMatchMode.value = "contains";
     els.labelFilter.value = "";
     state.labelSelections = [];
     renderLabelOptions(state.labelOptions);
@@ -1130,7 +1140,7 @@
     els.widthMaxFilter.value = "";
     els.heightMinFilter.value = "";
     els.heightMaxFilter.value = "";
-    state.appliedFilters = { image: "", label: "", labelExact: [], widthMin: "", widthMax: "", heightMin: "", heightMax: "" };
+    state.appliedFilters = { image: "", imageMode: "contains", label: "", labelExact: [], widthMin: "", widthMax: "", heightMin: "", heightMax: "" };
     state.showContainedBoxes = false;
     if (state.batchPreview) state.batchOffset = 0;
     renderImageControls();
@@ -1145,6 +1155,7 @@
     // Selected labels use OR matching; without selections, the typed text keeps fuzzy matching.
     state.appliedFilters = {
       image: els.imageFilter.value,
+      imageMode: els.imageMatchMode.value,
       label: els.labelFilter.value,
       labelExact: state.labelSelections.slice(),
       widthMin: els.widthMinFilter.value,
@@ -3169,6 +3180,7 @@
     setLabelFilterMenuOpen(false);
     els.labelFilter.focus();
   });
+  els.imageMatchMode.addEventListener("change", applyFilters);
   [els.imageFilter, els.labelFilter, els.widthMinFilter, els.widthMaxFilter, els.heightMinFilter, els.heightMaxFilter]
     .forEach(function bindFilterEnter(input) {
       input.addEventListener("keydown", function onfilterkeydown(event) {

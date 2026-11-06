@@ -1711,3 +1711,24 @@ textarea {
     width: 100%;
   }
 }
+
+.image-search-field {
+  display: flex;
+  min-width: 0;
+  gap: 4px;
+}
+.image-search-field input {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.image-search-field select {
+  flex: 0 0 auto;
+  width: auto;
+}
+.sidebar .image-search-field input,
+.sidebar .image-search-field select {
+  height: 22px;
+  min-height: 22px;
+  padding: 0 5px;
+  font-size: var(--font-body);
+}
