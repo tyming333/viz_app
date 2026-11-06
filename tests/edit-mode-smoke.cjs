@@ -461,8 +461,24 @@ const server = http.createServer((req, res) => {
   }
   await call("Emulation.setDeviceMetricsOverride", {width:1440,height:1000,deviceScaleFactor:1,mobile:false});
   await pause(150);
+  await until(() => evaluate("document.getElementById('attrsDraftStatus').textContent.includes('已自动保存')"));
+  await evaluate(`(() => {
+    window.draftWrites = [];
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function(value, key) {
+      if (this.name === 'drafts') window.draftWrites.push({key, hasData: !!value?.det || !!value?.data});
+      return put.apply(this, arguments);
+    };
+  })()`);
+  await evaluate("document.getElementById('imageFilter').value=editModeTest.state.currentImage;document.getElementById('imageFilter').dispatchEvent(new Event('input',{bubbles:true}));document.getElementById('applyFiltersBtn').click()");
+  await until(() => evaluate("document.getElementById('attrsDraftStatus').textContent.includes('已自动保存')"));
+  assert.equal(await evaluate("editModeTest.state.filteredImageNames.length"), 1, "image-name search returns the selected image");
+  assert.equal(await evaluate("draftWrites.some(write => write.key.endsWith(':data') || write.hasData)"), false, "typing and applying image-name searches never copy the annotation dataset");
+  await evaluate("document.getElementById('imageFilter').value=''");
   await evaluate("document.getElementById('labelFilter').value='edited';document.getElementById('applyFiltersBtn').click();editModeTest.selectObject(0);document.getElementById('labelZoomBtn').click();Object.assign(editModeTest.state,{showBoxes:false,zoom:1.7,panX:-120,panY:35});document.dispatchEvent(new Event('change'))");
   await until(() => evaluate("document.getElementById('attrsDraftStatus').textContent.includes('已自动保存')"));
+  assert.equal(await evaluate("draftWrites.length > 0"), true, "filter changes still persist UI state");
+  assert.equal(await evaluate("draftWrites.some(write => write.key.endsWith(':data') || write.hasData)"), false, "filtering and selecting do not rewrite annotation data");
   await call("Page.reload");
   await until(() => evaluate("!!window.editModeTest && !!editModeTest.state.data && document.getElementById('mainImage').naturalWidth===2000"));
   assert.equal(await exported(), edited, "reload restores the current tab's annotation data");

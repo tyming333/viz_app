@@ -229,6 +229,7 @@
   let loadingFileName = null;
   let draftTimer = null, restoringDraft = true, draftRevision = 0;
   let changedDuringRestore = false, applyingDraft = false;
+  let draftDataRevision = 0, savedDraftDataRevision = -1, savedDraftData;
   let initializingViewer = true;
   const draftSessionKey = "viz-app.viewer-session";
   const isReload = performance.getEntriesByType("navigation")[0]?.type === "reload";
@@ -255,21 +256,31 @@
     const revision = ++draftRevision;
     try {
       const snapshot = {
-        data: state.data, prefix: els.prefixInput.value,
+        separateData: true, prefix: els.prefixInput.value,
         fileName: els.jsonFileNameText.textContent,
         currentImage: state.currentImage, objectIndex: state.selectedObjectIndex,
         attributes: window.AttributeUI.draft(),
         settings: Object.fromEntries(draftSettings.map(key => [key, state[key]])),
         filters: { ...state.appliedFilters, labelExact: state.appliedFilters.labelExact.slice() }
       };
+      const data = state.data;
+      const dataRevision = draftDataRevision;
       const database = await draftDatabase;
       if (revision !== draftRevision) return;
+      const writeData = data !== savedDraftData || dataRevision !== savedDraftDataRevision;
       await new Promise((resolve, reject) => {
         const transaction = database.transaction("drafts", "readwrite");
-        transaction.objectStore("drafts").put(snapshot, draftKey);
+        const store = transaction.objectStore("drafts");
+        // Keep large annotations separate so navigation and searches only save small UI state.
+        if (writeData) store.put(data, draftKey + ":data");
+        store.put(snapshot, draftKey);
         transaction.oncomplete = resolve;
         transaction.onabort = transaction.onerror = () => reject(transaction.error || new Error("本地保存失败"));
       });
+      if (writeData) {
+        savedDraftData = data;
+        savedDraftDataRevision = dataRevision;
+      }
       if (revision === draftRevision) window.AttributeUI.draftStatus("已自动保存到本机，刷新后可恢复", false);
     } catch (error) {
       window.AttributeUI.draftStatus("本地自动保存失败，请导出 JSON 保存修改：" + error.message, true);
@@ -283,7 +294,7 @@
     }
     draftRevision += 1;
     window.clearTimeout(draftTimer);
-    draftTimer = window.setTimeout(saveDraftNow, 0);
+    draftTimer = window.setTimeout(saveDraftNow, 200);
     window.AttributeUI.draftStatus("正在自动保存…", false);
   }
   async function restoreDraft() {
@@ -291,8 +302,15 @@
       if (!isReload) return;
       const database = await draftDatabase;
       const saved = await new Promise((resolve, reject) => {
-        const request = database.transaction("drafts").objectStore("drafts").get(draftKey);
-        request.onsuccess = () => resolve(request.result);
+        const store = database.transaction("drafts").objectStore("drafts");
+        const request = store.get(draftKey);
+        const dataRequest = store.get(draftKey + ":data");
+        dataRequest.onerror = () => reject(dataRequest.error);
+        dataRequest.onsuccess = () => {
+          const snapshot = request.result;
+          if (snapshot && snapshot.separateData) snapshot.data = dataRequest.result;
+          resolve(snapshot);
+        };
         request.onerror = () => reject(request.error);
       });
       // A newly imported file takes precedence over an asynchronous restore.
@@ -320,6 +338,8 @@
           refreshLabelOptions();
         }
       }
+      savedDraftData = state.data;
+      savedDraftDataRevision = saved.separateData ? draftDataRevision : -1;
       renderAll();
       applyImageAdjustments();
       window.AttributeUI.draftStatus("已恢复本机保存的工作内容。", false);
@@ -352,6 +372,7 @@
       await new Promise((resolve, reject) => {
         const transaction = database.transaction("drafts", "readwrite");
         transaction.objectStore("drafts").delete(draftKey);
+        transaction.objectStore("drafts").delete(draftKey + ":data");
         transaction.oncomplete = resolve;
         transaction.onabort = transaction.onerror = () => reject(transaction.error || new Error("清空失败"));
       });
@@ -373,6 +394,7 @@
   function recordUndoSnapshot() {
     window.yoloExporter?.markChanged();
     if (!state.data) return;
+    draftDataRevision += 1;
     state.undoHistory.push(cloneData(state.data));
     scheduleDraftSave();
   }
@@ -422,6 +444,7 @@
       return false;
     }
     state.data = previous;
+    draftDataRevision += 1;
     scheduleDraftSave();
     state.pendingKeypointPlacement = null;
     const objects = currentObjects();
@@ -936,6 +959,7 @@
   function getVisibleImageNames() {
     const filters = state.appliedFilters;
     const nameFilter = filters.image.trim().toLowerCase();
+    const hasLabelFilter = filters.labelExact.length > 0 || filters.label.trim() !== "";
     const widthMin = filters.widthMin === "" ? null : Number(filters.widthMin);
     const widthMax = filters.widthMax === "" ? null : Number(filters.widthMax);
     const heightMin = filters.heightMin === "" ? null : Number(filters.heightMin);
@@ -944,7 +968,7 @@
     return state.imageNames.filter(function filterImage(name) {
       const meta = state.imageMeta.get(name);
       if (nameFilter && (!meta || !meta.nameLower.includes(nameFilter))) return false;
-      if (!meta || !matchesLabelFilter(meta.labels, filters.labelExact, filters.label)) return false;
+      if (!meta || (hasLabelFilter && !matchesLabelFilter(meta.labels, filters.labelExact, filters.label))) return false;
       if (widthMin !== null || widthMax !== null || heightMin !== null || heightMax !== null) {
         const size = state.knownImageSizes.get(name);
         if (!size) return false;
@@ -1234,6 +1258,7 @@
     state.batchPreview = false;
     state.batchOffset = 0;
     state.data = payload.data;
+    draftDataRevision += 1;
     window.yoloExporter?.markChanged();
     scheduleDraftSave();
     state.imageNames = payload.imageNames;
@@ -2692,6 +2717,7 @@
   function movePan(event) {
     if (!state.drag && !state.pan) updateObjectPointerCursor(event);
     if (state.editMode && state.drag) {
+      draftDataRevision += 1;
       const obj = currentObjects()[state.drag.objectIndex];
       if (!obj) return;
       const coords = getImageCoordsFromClient(event.clientX, event.clientY);
@@ -2739,6 +2765,7 @@
   }
 
   function endPan() {
+    if (state.drag) draftDataRevision += 1;
     state.drag = null;
     scheduleDraftSave();
     if (!state.pan) return;
