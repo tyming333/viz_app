@@ -6,6 +6,19 @@ const entry = objects => ({width:100,height:100,det:{objects}});
 const actualSizes = new Map([['a.jpg',{width:100,height:100}],['b.jpg',{width:100,height:100}]]);
 const analyze = (data, options = {}) => core.analyze(data, {mapping:{0:'box',1:'x',2:'a',3:'b'},...options});
 
+test("absolute JSON paths produce sibling TXT paths and reject relative paths and URLs", () => {
+  for (const [image, expected] of [
+    ["D:\\dataset\\车站\\image.jpg", "D:/dataset/车站/image.txt"],
+    ["\\\\server\\share\\sub\\image.png", "//server/share/sub/image.txt"],
+    ["/dataset/sub/image.jpg", "/dataset/sub/image.txt"]
+  ]) {
+    assert.equal(core.txtPath(core.absoluteImagePath(image)), expected);
+  }
+  for (const image of ["sub/image.jpg", "D:image.jpg", "https://server/image.jpg", "D:/sub/../image.jpg", "//?/C:/image.jpg"]) {
+    assert.throws(() => core.absoluteImagePath(image));
+  }
+});
+
 test('export uses imported class IDs and unused classes without changing source metadata',()=>{
   const data={'a.jpg':entry([obj('乙'),obj('甲')]),'b.jpg':entry([obj('乙'),obj('丙')])};
   const mapping={4:'乙',9:'甲',30:'丙',50:'未使用'};

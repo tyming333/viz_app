@@ -1,16 +1,11 @@
 #yoloValidationBtn { min-height: 22px; padding: 0 4px; margin-top: 4px; font-size: var(--font-meta); }
 #yoloExportDialog { width: min(820px, calc(100vw - 24px)); max-height: calc(100vh - 32px); overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; color: var(--text); background: var(--surface); }
 #yoloExportDialog::backdrop { background: rgb(16 20 24 / 40%); }
-.yolo-heading, .yolo-actions, .yolo-directory { display: flex; align-items: center; gap: 8px; }
+.yolo-heading, .yolo-actions { display: flex; align-items: center; gap: 8px; }
 .yolo-heading h2 { margin: 0; flex: 1; font-size: var(--font-title); }
 #yoloExportDialog button { min-height: 26px; padding: 2px 8px; }
 #yoloExportDialog pre { max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 #yoloIssues { max-height: 210px; overflow-y: auto; overflow-wrap: anywhere; }
-.yolo-directory { margin: 8px 0; }
-.yolo-directory label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.yolo-directory input { height: 28px; }
-.yolo-overwrite { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
-.yolo-overwrite input { width: 16px; height: 16px; }
 #yoloExportStatus { overflow-wrap: anywhere; }
 @media (max-width: 640px) {
   .topbar .actions { flex-wrap: wrap; max-width: 100%; gap: 4px; }

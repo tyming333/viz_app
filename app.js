@@ -664,10 +664,20 @@
   }
 
   function imageUrl(name) {
-    return buildImageUrl(els.prefixInput.value, name);
+    return imageUrlForPrefix(els.prefixInput.value, name);
   }
 
   function imageUrlForPrefix(prefix, name) {
+    if (window.vizLocalFiles) {
+      try {
+        const localPath = window.YoloExportCore.absoluteImagePath(name);
+        if (window.vizLocalFiles !== "win32" || !/^\/(?!\/)/.test(localPath)) {
+          return "/api/viz-local/image?path=" + encodeURIComponent(localPath);
+        }
+      } catch (_) {
+        // Relative paths and remote URLs use the normal viewer resolution.
+      }
+    }
     return buildImageUrl(prefix, name);
   }
 
@@ -3553,10 +3563,6 @@
   window.addEventListener("DOMContentLoaded", () => {
     window.yoloExporter = window.attachYoloExport({
       data: () => state.data,
-      actualSizes: () => state.knownImageSizes,
-      imageUrl: imageUrl,
-      urlForPrefix: imageUrlForPrefix,
-      prefix: () => els.prefixInput.value,
       status: setStatus
     });
   });

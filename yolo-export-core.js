@@ -21,6 +21,16 @@
     if (!/\.(?:jpg|jpeg|png|bmp|webp|tif|tiff|gif|avif)$/i.test(normalized)) throw new Error("图片路径缺少支持的扩展名");
     return normalized.replace(/\.[^/.]+$/, ".txt");
   }
+  function absoluteImagePath(name) {
+    const normalized = name.replace(/\\/g, "/");
+    const root = normalized.match(/^(?:[a-z]:\/|\/\/[^/]+\/[^/]+\/|\/(?!\/))/i);
+    const parts = root && normalized.slice(root[0].length).split("/");
+    if (!parts || /^\/\/[?.]\//.test(normalized) || parts.some(part => !part || /[:\u0000-\u001f]/.test(part))) {
+      throw new Error("JSON 图片路径必须是本机绝对路径");
+    }
+    txtPath(normalized);
+    return normalized;
+  }
   function bounds(bbox) {
     if (!Array.isArray(bbox) || bbox.length !== 8 || !bbox.every(Number.isFinite)) throw new Error("bbox 必须是 8 个有效数字");
     const xs = bbox.filter((_, i) => i % 2 === 0), ys = bbox.filter((_, i) => i % 2 === 1);
@@ -106,5 +116,5 @@
       passed: records.filter(record => mappingReady && record.verified && !record.issues.some(item => item.severity === "error")).length,
       abnormal, pending } };
   }
-  return { analyze, normalizeMapping, txtPath, bounds };
+  return { analyze, normalizeMapping, absoluteImagePath, txtPath, bounds };
 });
