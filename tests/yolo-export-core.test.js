@@ -37,13 +37,19 @@ test('missing actual images remain unverified even when declared dimensions are 
   const result=analyze({'a.jpg':entry([obj('box')])});
   assert.equal(result.stats.pending,1); assert.equal(result.stats.passed,0); assert.equal(result.stats.abnormal,0);
   assert.equal(result.issues[0].severity,'pending');
+  assert.equal(result.records[0].text, null);
 });
-test('actual dimensions recover absent metadata but mismatched or invalid declarations are errors',()=>{
-  const data={'a.jpg':{det:{objects:[obj('box')]}},'b.jpg':{...entry([]),width:80}};
-  const result=analyze(data,{actualSizes});
-  assert.equal(result.records[0].width,100); assert.equal(result.records[0].text.split(' ')[1],'0.20000000');
-  assert.match(result.records[1].issues[0].message,/宽高与实际图片不一致/);
-  assert.equal(result.stats.abnormal,1);
+test('only decoded image dimensions determine box validation and normalization', () => {
+  for (const dimensions of [{}, {width: 1, height: 1}, {width: "invalid", height: 0}]) {
+    const data = {"a.jpg": {...dimensions, det: {objects: [obj("box")]}}};
+    const result = analyze(data, {actualSizes});
+    assert.deepEqual(result.issues, []);
+    assert.equal(result.records[0].text, "0 0.20000000 0.40000000 0.20000000 0.40000000\n");
+  }
+  const tooSmall = new Map([["a.jpg", {width: 25, height: 100}]]);
+  const result = analyze({"a.jpg": entry([obj("box")])}, {actualSizes: tooSmall});
+  assert.equal(result.records[0].text, null);
+  assert.match(result.issues[0].message, /超出图片边界/);
 });
 test('empty, multi-valued and non-string labels identify their object and block export',()=>{
   const objects=[{...obj('x'),labels:[]},{...obj('x'),labels:['a','b']},{...obj('x'),labels:[123]}];

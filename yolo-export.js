@@ -124,8 +124,10 @@
             const response = await fetch("/api/viz-local/image?path=" + encodeURIComponent(record.path));
             if (!response.ok) throw new Error((await response.json()).error);
             const image = await createImageBitmap(await response.blob());
-            sizes.set(record.name, { width: image.width, height: image.height });
+            const { width, height } = image;
             image.close();
+            if (!(width > 0 && height > 0)) throw new Error("无法获取原图宽高");
+            sizes.set(record.name, { width, height });
           } catch (error) {
             failures.set(record.name, "读取图片失败：" + error.message);
           }

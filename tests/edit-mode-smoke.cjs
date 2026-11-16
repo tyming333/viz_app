@@ -602,7 +602,7 @@ const server = http.createServer(async (req, res) => {
   const firstTxt = path.join(dataset, "a/same.txt");
   fs.writeFileSync(firstTxt, "old-label");
   const data = {
-    [images[0]]: {width:2000,height:1500,det:{objects:[{labels:["甲"],bbox:[100,100,300,100,300,260,100,260],attrs:{keep:{value:"metadata"}}}]}},
+    [images[0]]: {width:100,height:100,det:{objects:[{labels:["甲"],bbox:[100,100,300,100,300,260,100,260],attrs:{keep:{value:"metadata"}}}]}},
     [images[1]]: {width:2000,height:1500,det:{objects:[{labels:["乙"],bbox:[400,100,600,100,600,260,400,260],attrs:{}}]}},
     [images[2]]: {width:2000,height:1500,det:{objects:[]}}
   };

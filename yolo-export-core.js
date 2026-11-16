@@ -73,13 +73,12 @@
         } else targets.set(target, record);
       } catch (error) { issue(record, error.message); }
       const actual = options.actualSizes?.get(name);
-      record.verified = !!actual && actual.width > 0 && actual.height > 0;
-      const declaredWidth = entry?.width, declaredHeight = entry?.height;
-      const declared = Number.isFinite(declaredWidth) && declaredWidth > 0 && Number.isFinite(declaredHeight) && declaredHeight > 0;
-      if ((declaredWidth !== undefined || declaredHeight !== undefined) && !declared) issue(record, "JSON 图片宽高无效");
-      if (record.verified && declared && (declaredWidth !== actual.width || declaredHeight !== actual.height)) issue(record, "JSON 宽高与实际图片不一致：" + declaredWidth + "×" + declaredHeight + " / " + actual.width + "×" + actual.height);
-      record.width = record.verified ? actual.width : declared ? declaredWidth : 0;
-      record.height = record.verified ? actual.height : declared ? declaredHeight : 0;
+      record.verified = Number.isFinite(actual?.width) && actual.width > 0 &&
+        Number.isFinite(actual?.height) && actual.height > 0;
+      if (record.verified) {
+        record.width = actual.width;
+        record.height = actual.height;
+      }
       if (!record.verified) issue(record, "实际图片存在性及尺寸未核验", null, "pending");
       const objects = entry?.det?.objects;
       if (!Array.isArray(objects)) { issue(record, "缺少 det.objects 数组"); continue; }
@@ -99,7 +98,7 @@
           record.objects.push({ index, label: validLabel ? labels[0].trim() : null, bounds: [left, top, right, bottom] });
         } catch (error) { issue(record, error.message, index); }
       });
-      if (mappingReady && record.width > 0 && record.height > 0 && !record.issues.some(item => item.severity === "error")) {
+      if (mappingReady && record.verified && !record.issues.some(item => item.severity === "error")) {
         for (const obj of record.objects) {
           const [left, top, rawRight, rawBottom] = obj.bounds;
           const right = Math.min(record.width, rawRight), bottom = Math.min(record.height, rawBottom);
