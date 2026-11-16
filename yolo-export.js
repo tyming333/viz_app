@@ -32,11 +32,12 @@
       byId("yoloClassmapStatus").textContent = result.mappingReady ? "已加载本地文件：" + mappingName + "；保留原编号及未使用类别。" : "尚未加载有效的本地类别映射，无法导出。";
       byId("yoloClassmap").textContent = JSON.stringify(result.mapping, null, 2);
       byId("yoloIssueTitle").textContent = "问题清单（" + result.issues.length + " 项）";
-      byId("yoloIssueDetails").open = result.issues.some(item => item.severity === "error");
+      byId("yoloIssueDetails").open = result.issues.some(item => item.severity !== "pending");
       const fragment = document.createDocumentFragment();
+      const severityLabels = { pending: "待处理：", warning: "复核：", error: "异常：" };
       for (const item of result.issues.slice(0, 200)) {
         const row = document.createElement("p");
-        row.textContent = (item.severity === "pending" ? "未核验：" : "异常：") + item.image + (item.object === null ? "" : " · 框 " + item.object) + " · " + item.message;
+        row.textContent = severityLabels[item.severity] + item.image + (item.object === null ? "" : " · 框 " + item.object) + " · " + item.message;
         fragment.append(row);
       }
       if (result.issues.length > 200) { const p = document.createElement("p"); p.textContent = "页面显示前 200 项，完整清单可下载。"; fragment.append(p); }

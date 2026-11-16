@@ -55,7 +55,22 @@ test('empty, multi-valued and non-string labels identify their object and block 
   const objects=[{...obj('x'),labels:[]},{...obj('x'),labels:['a','b']},{...obj('x'),labels:[123]}];
   const result=analyze({'a.jpg':entry(objects)},{actualSizes});
   assert.deepEqual(result.issues.filter(x=>x.severity==='error').map(x=>x.object),[1,2,3]);
+  assert.equal(result.issues[0].message, "空标签");
   assert.equal(result.records[0].text,null);
+});
+test("high overlap warns for same-class boxes and keeps both YOLO rows", () => {
+  const objects = [
+    obj("box"),
+    obj(" box ", [11,20,31,20,31,60,11,60]),
+    obj("box", [12,20,32,20,32,60,12,60]),
+    obj("x")
+  ];
+  const checked = analyze({"a.jpg": entry(objects)}, {actualSizes});
+  assert.deepEqual(checked.issues.map(issue => [issue.object, issue.severity]), [[2, "warning"], [3, "warning"]]);
+  assert.match(checked.issues[0].message, /框 1.*90\.5%/);
+  assert.match(checked.issues[1].message, /框 2.*90\.5%/);
+  assert.equal(checked.stats.abnormal, 0);
+  assert.equal(checked.records[0].text.trim().split("\n").length, 4);
 });
 test('invalid, zero-area, nonfinite, out-of-bounds and vanishingly small boxes are rejected',()=>{
   for(const bbox of [[1,2],Array(8).fill(2),[NaN,0,3,0,3,2,0,2],[-1,0,2,0,2,2,-1,2],[0,0,120,0,120,3,0,3],[0,0,1e-10,0,1e-10,1e-10,0,1e-10]]) {

@@ -4,6 +4,7 @@
   root.YoloExportCore = api;
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   "use strict";
+  const sameClassOverlapThreshold = 0.9;
   function normalizeMapping(value) {
     if (!value || typeof value !== "object" || Array.isArray(value) || !Object.keys(value).length) throw new Error('classmap 必须是非空的“类别编号: 类别名称”JSON 对象');
     const mapping = Object.create(null), names = new Set();
@@ -37,6 +38,15 @@
     const result = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
     if (result[2] <= result[0] || result[3] <= result[1]) throw new Error("外接矩形宽高必须大于 0");
     return result;
+  }
+  function intersectionOverUnion(a, b) {
+    const width = Math.min(a[2], b[2]) - Math.max(a[0], b[0]);
+    const height = Math.min(a[3], b[3]) - Math.max(a[1], b[1]);
+    if (width <= 0 || height <= 0) return 0;
+    const intersection = width * height;
+    const areaA = (a[2] - a[0]) * (a[3] - a[1]);
+    const areaB = (b[2] - b[0]) * (b[3] - b[1]);
+    return intersection / (areaA + areaB - intersection);
   }
   function analyze(data, options = {}) {
     const records = [], issues = [], ids = new Map(), targets = new Map(), used = new Set();
@@ -82,11 +92,17 @@
       const objects = entry?.det?.objects;
       if (!Array.isArray(objects)) { issue(record, "缺少 det.objects 数组"); continue; }
       const rows = [];
+      const objectsByLabel = new Map();
       objects.forEach((obj, index) => {
         objectCount++;
         const labels = obj?.labels;
         const validLabel = Array.isArray(labels) && labels.length === 1 && typeof labels[0] === "string" && !!labels[0].trim();
-        if (!validLabel) issue(record, "普通 YOLO 检测要求每个框恰好有一个非空字符串标签", index);
+        if (labels == null || (Array.isArray(labels) &&
+            (labels.length === 0 || (labels.length === 1 && typeof labels[0] === "string" && !labels[0].trim())))) {
+          issue(record, "空标签", index);
+        } else if (!validLabel) {
+          issue(record, "普通 YOLO 检测要求每个框恰好有一个非空字符串标签", index);
+        }
         if (validLabel && mappingReady) {
           if (!ids.has(labels[0].trim())) issue(record, "类别 “" + labels[0].trim() + "” 不在本地 classmap.json 中", index);
           else used.add(labels[0].trim());
@@ -94,7 +110,19 @@
         try {
           const [left, top, right, bottom] = bounds(obj?.bbox);
           if (left < 0 || top < 0 || (record.width && right > record.width + 1e-6) || (record.height && bottom > record.height + 1e-6)) throw new Error("框坐标超出图片边界");
-          record.objects.push({ index, label: validLabel ? labels[0].trim() : null, bounds: [left, top, right, bottom] });
+          const object = { index, label: validLabel ? labels[0].trim() : null, bounds: [left, top, right, bottom] };
+          record.objects.push(object);
+          if (validLabel) {
+            let peers = objectsByLabel.get(object.label);
+            if (!peers) objectsByLabel.set(object.label, peers = []);
+            for (const peer of peers) {
+              const overlap = intersectionOverUnion(object.bounds, peer.bounds);
+              if (overlap >= sameClassOverlapThreshold) {
+                issue(record, "与框 " + (peer.index + 1) + " 的同类标签「" + object.label + "」高度重叠（IoU " + (overlap * 100).toFixed(1) + "%）", index, "warning");
+              }
+            }
+            peers.push(object);
+          }
         } catch (error) { issue(record, error.message, index); }
       });
       if (mappingReady && record.verified && !record.issues.some(item => item.severity === "error")) {
