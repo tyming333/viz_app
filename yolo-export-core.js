@@ -79,7 +79,6 @@
         record.width = actual.width;
         record.height = actual.height;
       }
-      if (!record.verified) issue(record, "实际图片存在性及尺寸未核验", null, "pending");
       const objects = entry?.det?.objects;
       if (!Array.isArray(objects)) { issue(record, "缺少 det.objects 数组"); continue; }
       const rows = [];

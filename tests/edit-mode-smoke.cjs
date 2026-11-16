@@ -631,9 +631,11 @@ const server = http.createServer(async (req, res) => {
   assert.equal(fs.readFileSync(firstTxt, "utf8"), "old-label", "validation keeps existing TXT intact");
   await chooseFile("#yoloClassmapFile", localClassmap);
   await until(() => evaluate("document.getElementById('yoloClassmapStatus').textContent.includes('local-classmap.json')"));
+  assert.equal(await evaluate("document.getElementById('yoloIssueTitle').textContent"), "问题清单（0 项）");
   fs.unlinkSync(images[2]);
   await click("yoloWriteBtn");
   await until(() => evaluate("yoloAlerts.some(message=>message.includes('空.png') && message.includes('读取图片失败'))"));
+  assert.equal(await evaluate("document.getElementById('yoloIssueTitle').textContent"), "问题清单（1 项）");
   assert.equal(fs.readFileSync(firstTxt, "utf8"), "old-label", "missing source image prevents writing");
   fs.writeFileSync(images[2], imageFixture);
   await click("yoloWriteBtn");

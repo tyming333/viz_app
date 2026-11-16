@@ -33,10 +33,10 @@ test('quadrilaterals use the enclosing rectangle; negative images generate empty
   assert.equal(result.records[0].text,'0 0.50000000 0.50000000 0.80000000 0.80000000\n');
   assert.equal(result.records[1].text,''); assert.equal(result.stats.objects,1);
 });
-test('missing actual images remain unverified even when declared dimensions are present',()=>{
+test('images awaiting decode are omitted from issues and cannot produce TXT',()=>{
   const result=analyze({'a.jpg':entry([obj('box')])});
   assert.equal(result.stats.pending,1); assert.equal(result.stats.passed,0); assert.equal(result.stats.abnormal,0);
-  assert.equal(result.issues[0].severity,'pending');
+  assert.deepEqual(result.issues, []);
   assert.equal(result.records[0].text, null);
 });
 test('only decoded image dimensions determine box validation and normalization', () => {

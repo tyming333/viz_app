@@ -26,9 +26,9 @@
       report = result;
       const s = result.stats;
       badge.disabled = !viewer.data();
-      badge.textContent = !viewer.data() ? "YOLO 校验：未导入" : !result.mappingReady ? "YOLO 校验：未加载 classmap · 查看" : "YOLO 校验：异常 " + s.abnormal + " · 未核验 " + s.pending + " · 查看";
+      badge.textContent = !viewer.data() ? "YOLO 校验：未导入" : !result.mappingReady ? "YOLO 校验：未加载 classmap · 查看" : "YOLO 校验：异常 " + s.abnormal + " · 查看";
       badge.title = "图片 " + s.images + "，框 " + s.objects + "，类别 " + s.classes + "，通过 " + s.passed;
-      byId("yoloSummary").textContent = "图片 " + s.images + " · 框 " + s.objects + " · 映射类别 " + s.classes + " · 已用类别 " + s.usedClasses + " · 通过 " + s.passed + " · 异常 " + s.abnormal + " · 未核验 " + s.pending;
+      byId("yoloSummary").textContent = "图片 " + s.images + " · 框 " + s.objects + " · 映射类别 " + s.classes + " · 已用类别 " + s.usedClasses + " · 通过 " + s.passed + " · 异常 " + s.abnormal;
       byId("yoloClassmapStatus").textContent = result.mappingReady ? "已加载本地文件：" + mappingName + "；保留原编号及未使用类别。" : "尚未加载有效的本地类别映射，无法导出。";
       byId("yoloClassmap").textContent = JSON.stringify(result.mapping, null, 2);
       byId("yoloIssueTitle").textContent = "问题清单（" + result.issues.length + " 项）";
