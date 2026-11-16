@@ -645,6 +645,29 @@ const server = http.createServer(async (req, res) => {
   assert.equal(fs.readFileSync(path.join(dataset, "c/空.txt"), "utf8"), "");
   assert.equal(fs.existsSync(path.join(dataset, "classmap.json")), false);
   assert.equal(await exported(), beforeYoloExport, "YOLO export preserves original JSON annotations and attrs");
+  await evaluate(`(async () => {
+    const root = await navigator.storage.getDirectory();
+    const handle = await root.getDirectoryHandle(${JSON.stringify(path.basename(dataset))}, {create:true});
+    for (const [folder, name] of [["a", "same.png"], ["b", "same.png"], ["c", "空.png"]]) {
+      const directory = await handle.getDirectoryHandle(folder, {create:true});
+      const stream = await (await directory.getFileHandle(name, {create:true})).createWritable();
+      await stream.write(await (await fetch("/test-image.png")).blob());
+      await stream.close();
+    }
+    window.vizLocalFiles = false;
+    window.showDirectoryPicker = async options => {
+      if (options.mode !== "readwrite") throw new Error("Expected combined readwrite access from the directory picker");
+      return handle;
+    };
+  })()`);
+  await click("yoloWriteBtn");
+  await until(() => evaluate("document.getElementById('yoloExportStatus').textContent.includes('导出完成：3')"));
+  const browserLabel = await evaluate(`(async () => {
+    const handle = await window.showDirectoryPicker({mode:"readwrite"});
+    const directory = await handle.getDirectoryHandle("a");
+    return (await (await directory.getFileHandle("same.txt")).getFile()).text();
+  })()`);
+  assert.equal(browserLabel, "12 0.10000000 0.12000000 0.10000000 0.10666667\n");
   await call("Page.captureScreenshot").then(result => fs.writeFileSync(path.join(artifacts,"yolo-export.png"),Buffer.from(result.data,"base64")));
 
   await chooseFile("#yoloClassmapFile", invalidClassmap);
