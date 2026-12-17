@@ -87,7 +87,7 @@ const server = http.createServer(async (req, res) => {
     await call("Input.dispatchMouseEvent", { type: "mouseReleased", x: point.x + 18, y: point.y + 12, button: "left", clickCount: 1 });
     await pause(40);
   };
-  const key = key => evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', {key:${JSON.stringify(key)}, ctrlKey:${key === "z"}}))`);
+  const key = (key, ctrlKey = key === "z") => evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', {key:${JSON.stringify(key)}, ctrlKey:${ctrlKey}, cancelable:true}))`);
   const fineDrag = async id => {
     const point = await evaluate(`(() => { const r=document.getElementById('${id}').getBoundingClientRect(); return {x:r.left+r.width/2,y:r.top+r.height/2}; })()`);
     await call("Input.dispatchMouseEvent", { type: "mousePressed", ...point, button: "left", clickCount: 1 });
@@ -160,6 +160,9 @@ const server = http.createServer(async (req, res) => {
   assert.equal(await evaluate("boxLabelDraws.some(draw => draw.canvas === 'batch-preview-overlay' && draw.text === 'sample')"), false, "batch preview also hides box labels");
   await click("boxLabelBtn");
   assert.equal(await evaluate("boxLabelDraws.some(draw => draw.canvas === 'batch-preview-overlay' && draw.text === 'sample')"), true, "box labels can be restored in batch preview");
+  await evaluate("document.querySelector('[data-batch-image-index=\"0\"]').click()");
+  await click("batchPreviewBtn");
+  assert.equal(await evaluate("document.querySelector('[data-batch-image-index=\"0\"]').matches('.is-current.is-returning[aria-current=true]')"), true, "returning highlights the opened thumbnail in its original slot");
   await click("batchPreviewBtn");
   await click("nextImageBtn");
   await until(() => evaluate("editModeTest.state.currentImageIndex === 1 && document.getElementById('mainImage').complete"));
@@ -439,9 +442,69 @@ const server = http.createServer(async (req, res) => {
   assert.equal(await evaluate("editModeTest.state.undoHistory.size()"), 0);
   await key("Delete");
   assert.equal(await exported(), original);
+  await key("c", true);
+  await key("v", true);
+  assert.equal(await exported(), original, "pasting respects the edit lock");
   await click("editModeBtn");
   assert.equal(await evaluate("document.getElementById('editModeBtn').getAttribute('aria-pressed')"), "true");
   assert.equal(await evaluate("document.getElementById('labelsEditor').disabled"), false);
+  await evaluate(`(() => {
+    const picker = document.getElementById("existingLabelPicker");
+    picker.value = "inside";
+    picker.dispatchEvent(new Event("change", {bubbles: true}));
+  })()`);
+  assert.equal(await evaluate("document.getElementById('labelsEditor').value"), "inside", "the selected label replaces the current label");
+  await key("z");
+  assert.equal(await exported(), original, "choosing a label is undoable");
+  await key("a", true);
+  assert.equal(await evaluate(`(() => {
+    const s = editModeTest.state;
+    const rows = Array.from(document.querySelectorAll('#objectList button[data-object-index]'));
+    return s.allObjectsSelected && s.selectedObjectIndex === -1 &&
+      rows.length > 0 && rows.every(row => row.classList.contains('active'));
+  })()`), true, "Ctrl+A highlights all current image boxes");
+  await key("Delete");
+  assert.equal(await evaluate(`(() => {
+    const s = editModeTest.state;
+    return !s.allObjectsSelected && s.data[s.currentImage].det.objects.length === 0;
+  })()`), true, "Delete clears all selected boxes in the current image");
+  await key("z");
+  assert.equal(await exported(), original, "one undo restores all deleted boxes");
+  await key("Escape");
+  assert.equal(await evaluate("editModeTest.state.allObjectsSelected"), false);
+  await evaluate("editModeTest.selectObject(0)");
+  await key("v", true);
+  assert.equal(await evaluate(`(() => {
+    const s = editModeTest.state;
+    const objects = s.data[s.currentImage].det.objects;
+    const pasted = objects.at(-1);
+    const source = objects[0];
+    const offset = Math.round(16 / s.zoom);
+    return s.selectedObjectIndex === objects.length - 1
+      && pasted.bbox.every((value, i) => value === source.bbox[i] + offset)
+      && pasted.keypoints.points[0].every((value, i) => value === source.keypoints.points[0][i] + offset)
+      && pasted.attrs !== source.attrs && JSON.stringify(pasted.attrs) === JSON.stringify(source.attrs)
+      && JSON.stringify(pasted.labels) === JSON.stringify(source.labels);
+  })()`), true, "paste selects an offset copy with translated keypoints");
+  await key("z");
+  assert.equal(await exported(), original, "paste is undoable");
+  for (const [button, zoom] of [["addRectangleBtn", 1.5], ["addQuadrilateralBtn", 3]]) {
+    await evaluate(`Object.assign(editModeTest.state, {zoom: ${zoom}, panX: -900, panY: -450})`);
+    await click(button);
+    assert.equal(await evaluate(`(() => {
+      const s = editModeTest.state;
+      const shell = document.getElementById('canvasShell');
+      const [left, top, right, , , bottom] = s.data[s.currentImage].det.objects.at(-1).bbox;
+      const x = value => value * s.zoom + s.panX;
+      const y = value => value * s.zoom + s.panY;
+      return Math.abs(x((left + right) / 2) - shell.clientWidth / 2) <= s.zoom
+        && Math.abs(y((top + bottom) / 2) - shell.clientHeight / 2) <= s.zoom
+        && Math.abs(x(right) - x(left) - shell.clientWidth * 0.3) <= 2 * s.zoom
+        && Math.abs(y(bottom) - y(top) - shell.clientHeight * 0.3) <= 2 * s.zoom;
+    })()`), true, "new boxes track the visible image area at different zoom levels");
+    await key("z");
+    assert.equal(await exported(), original);
+  }
   for (const point of [[210, 200], [100, 100], [200, 100], [150, 150]]) {
     await click("resetViewBtn"); await pause(30); await drag(...point);
     assert.notEqual(await exported(), original, "enabled gestures edit annotations");
@@ -459,6 +522,21 @@ const server = http.createServer(async (req, res) => {
   await click("addRectangleBtn"); await click("addQuadrilateralBtn"); await click("deleteObjectBtn");
   await evaluate("document.getElementById('labelsEditor').value='blocked'; document.getElementById('labelsEditor').dispatchEvent(new Event('change'))");
   assert.equal(await exported(), edited, "locked controls and shortcuts preserve edits");
+  await evaluate("document.getElementById('boxCountMinFilter').value='5'; document.getElementById('boxCountMaxFilter').value='5'; document.getElementById('applyFiltersBtn').click()");
+  await click("editModeBtn");
+  await evaluate("editModeTest.selectObject(0)");
+  await key("Delete");
+  assert.equal(await evaluate(`(() => {
+    const s = editModeTest.state;
+    return s.currentImage === s.imageNames[0] && !s.filteredImageNames.includes(s.currentImage)
+      && !document.getElementById('nextImageBtn').disabled;
+  })()`), true, "editing keeps the current image open and leaves navigation available");
+  await key("ArrowRight");
+  assert.equal(await evaluate("editModeTest.state.currentImageIndex"), 1, "switch to the next matching image after the current one is filtered out");
+  await key("z");
+  assert.equal(await exported(), edited, "undo restores the edit after navigating away");
+  await click("editModeBtn");
+  await click("clearFiltersBtn");
   await evaluate("editModeTest.selectObject(0)");
   for (const [width, height, name] of [[1440, 1000, "desktop"], [390, 844, "mobile"]]) {
     await call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 500 });
@@ -695,6 +773,13 @@ const server = http.createServer(async (req, res) => {
   await click("editModeBtn"); await click("editModeBtn");
   await click("addRectangleBtn");
   assert.equal(await evaluate("editModeTest.state.labelOptions.includes('new_object')"), true, "new labels update incrementally");
+  await evaluate(`(() => {
+    const picker = document.getElementById("existingLabelPicker");
+    picker.value = "shared";
+    picker.dispatchEvent(new Event("change", {bubbles: true}));
+  })()`);
+  assert.equal(await evaluate("document.getElementById('labelsEditor').value"), "shared", "choosing a label replaces the default on a new box");
+  await key("z");
   await evaluate("editModeTest.selectImage(editModeTest.state.imageNames[1]);editModeTest.undoLastChange()");
   assert.equal(await evaluate("editModeTest.state.currentImage===editModeTest.state.imageNames[0] && editModeTest.state.data[editModeTest.state.imageNames[0]].det.objects.length===1"), true, "cross-image undo restores and selects the edited image");
   assert.equal(await evaluate("editModeTest.state.data[editModeTest.state.imageNames[1]]===untouchedEntry"), true, "undo preserves untouched image objects");

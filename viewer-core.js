@@ -160,6 +160,21 @@
     return Array.isArray(imageNames) && imageNames.length ? String(imageNames[0] || "") : "";
   }
 
+  function getAdjacentFilteredImage(imageNames, filteredNames, currentImage, direction) {
+    const filteredIndex = filteredNames.indexOf(currentImage);
+    if (filteredIndex >= 0) return filteredNames[filteredIndex + direction] || "";
+    if (!filteredNames.length) return "";
+    const currentIndex = imageNames.indexOf(currentImage);
+    if (currentIndex < 0) return direction > 0 ? firstFilteredImageName(filteredNames) : "";
+
+    // An edit can remove the current image from the filtered list while it is still open.
+    const matches = new Set(filteredNames);
+    for (let i = currentIndex + direction; i >= 0 && i < imageNames.length; i += direction) {
+      if (matches.has(imageNames[i])) return imageNames[i];
+    }
+    return "";
+  }
+
   function rectangleBounds(bbox) {
     const xs = [bbox[0], bbox[2], bbox[4], bbox[6]];
     const ys = [bbox[1], bbox[3], bbox[5], bbox[7]];
@@ -416,6 +431,14 @@
     return Math.max(0, Math.min(windowState.maxStart, windowState.start + step));
   }
 
+  function getBatchPreviewStart(total, gridSize, currentStart, imageIndex) {
+    const size = normalizeBatchGridSize(gridSize);
+    const { start, end } = getBatchPreviewWindow(total, size, currentStart);
+    if (imageIndex < 0 || (imageIndex >= start && imageIndex < end)) return start;
+    const rowStart = Math.floor(imageIndex / size) * size;
+    return getBatchPreviewWindow(total, size, rowStart).start;
+  }
+
   return {
     getImageAdjustmentFilter,
     normalizeImagePath,
@@ -436,6 +459,7 @@
     matchesOverlayLabelFilter,
     isBboxContained,
     firstFilteredImageName,
+    getAdjacentFilteredImage,
     isAxisAlignedRectangle,
     setRectangleHandlePosition,
     setRectangleEdgePosition,
@@ -448,6 +472,7 @@
     createUndoHistory,
     normalizeBatchGridSize,
     getBatchPreviewWindow,
+    getBatchPreviewStart,
     advanceBatchPreviewOffset
   };
 });

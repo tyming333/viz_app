@@ -39,6 +39,7 @@
       if (JSON.stringify(next) === JSON.stringify(obj.attrs)) return;
       viewer.recordUndo();
       obj.attrs = next;
+      viewer.refreshObjectAttrs();
 
       render();
       message(option === null ? "已清空：" + group.name : "已保存：" + group.name + "：" + option);
@@ -157,6 +158,7 @@
     render: render,
     enabled: () => enabled,
     confirmImport: function (data) {
+      if (!byId("attrsValidateImports").checked) return Promise.resolve(true);
       const hasAttributes = Object.values(data).some(entry => entry.det.objects.some(object => object.attrs && (Array.isArray(object.attrs) || typeof object.attrs !== "object" || Object.entries(object.attrs).some(([name, value]) => name !== "box_type" && typeof value === "string"))));
       if (!hasAttributes) return Promise.resolve(true);
       if (resolveImport) finishImport(false);

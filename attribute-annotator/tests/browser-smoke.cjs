@@ -119,6 +119,7 @@ const server = http.createServer((req, res) => {
   })()`);
   const dataFile = path.join(artifacts, "annotations.json");
   fs.writeFileSync(dataFile, JSON.stringify(fixture));
+  await click("attrsValidateImports");
   await fileInput("#jsonFileInput", dataFile);
   await until(() => evaluate("document.getElementById('attrsDataImportDialog').open"));
   await click("attrsDataImportConfirm");
@@ -257,9 +258,18 @@ const server = http.createServer((req, res) => {
   await until(() => evaluate("!!window.AttributeUI && document.getElementById('attrsModeBtn')"));
   assert.equal(await evaluate("document.getElementById('attrsPanel').hidden"), true);
   assert.equal(await evaluate("document.getElementById('attrsConfigDialog').open"), false);
+  assert.equal(await evaluate("document.getElementById('attrsValidateImports').checked"), false);
+  await evaluate(`(() => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([${JSON.stringify(JSON.stringify(fixture))}], "dropped.json", { type: "application/json" }));
+    document.body.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));
+  })()`);
+  await until(() => evaluate("document.getElementById('jsonFileNameText').textContent==='dropped.json'"));
+  assert.equal(await evaluate("document.getElementById('attrsDataImportDialog').open"), false);
   await click("attrsModeBtn");
   assert.equal(await evaluate("document.getElementById('attrsConfigDialog').open"), true);
   await click("attrsConfigClose");
+  await click("attrsValidateImports");
   await fileInput("#jsonFileInput", dataFile);
   await until(() => evaluate("document.getElementById('attrsDataImportDialog').open"));
   assert.equal(await evaluate("document.getElementById('attrsDataImportConfirm').disabled"), true);

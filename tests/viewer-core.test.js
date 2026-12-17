@@ -8,8 +8,10 @@ const {
   orderLabelOptions,
   matchesLabelFilter,
   firstFilteredImageName,
+  getAdjacentFilteredImage,
   normalizeBatchGridSize,
   getBatchPreviewWindow,
+  getBatchPreviewStart,
   advanceBatchPreviewOffset,
   isAxisAlignedRectangle,
   setRectangleHandlePosition,
@@ -26,6 +28,24 @@ const {
   isBboxContained,
   getLocalImagePath
 } = require("../viewer-core.js");
+
+test("returning to batch preview keeps the same thumbnail slot whenever possible", () => {
+  assert.equal(getBatchPreviewStart(40, 3, 8, 15), 8);
+  assert.equal(getBatchPreviewStart(40, 3, 8, 24), 24);
+  assert.equal(getBatchPreviewStart(14, 3, 8, 13), 5);
+  assert.equal(getBatchPreviewStart(40, 3, 8, -1), 8);
+});
+
+test("filtered navigation continues from an image that an edit removed from the results", () => {
+  const images = ["a", "b", "c", "d", "e"];
+  const matches = ["a", "d"];
+  assert.equal(getAdjacentFilteredImage(images, matches, "c", -1), "a");
+  assert.equal(getAdjacentFilteredImage(images, matches, "c", 1), "d");
+  assert.equal(getAdjacentFilteredImage(images, matches, "a", 1), "d");
+  assert.equal(getAdjacentFilteredImage(images, matches, "e", 1), "");
+  assert.equal(getAdjacentFilteredImage(images, matches, "a", -1), "");
+  assert.equal(getAdjacentFilteredImage(images, [], "c", 1), "");
+});
 
 test("local image paths decode the actual displayed URL for file confirmation", () => {
   assert.equal(getLocalImagePath("file:///D:/dataset/%E8%9E%BA%E6%AF%8D%20%23100%25.png"), "D:\\dataset\\螺母 #100%.png");

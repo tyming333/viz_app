@@ -17,6 +17,7 @@
     matchesOverlayLabelFilter,
     isBboxContained,
     firstFilteredImageName,
+    getAdjacentFilteredImage,
     isAxisAlignedRectangle,
     setRectangleHandlePosition,
     setRectangleEdgePosition,
@@ -29,6 +30,7 @@
     createUndoHistory,
     normalizeBatchGridSize,
     getBatchPreviewWindow,
+    getBatchPreviewStart,
     advanceBatchPreviewOffset
   } = window.ViewerCore;
 
@@ -67,6 +69,8 @@
     widthMaxFilter: document.getElementById("widthMaxFilter"),
     heightMinFilter: document.getElementById("heightMinFilter"),
     heightMaxFilter: document.getElementById("heightMaxFilter"),
+    boxCountMinFilter: document.getElementById("boxCountMinFilter"),
+    boxCountMaxFilter: document.getElementById("boxCountMaxFilter"),
     knownSizeText: document.getElementById("knownSizeText"),
     applyFiltersBtn: document.getElementById("applyFiltersBtn"),
     clearFiltersBtn: document.getElementById("clearFiltersBtn"),
@@ -118,10 +122,13 @@
     deleteObjectBtn: document.getElementById("deleteObjectBtn"),
     objectList: document.getElementById("objectList"),
     selectedBadge: document.getElementById("selectedBadge"),
+    objectAttrsOptions: document.getElementById("objectAttrsOptions"),
+    objectAttrsFields: document.getElementById("objectAttrsFields"),
     bboxSizeText: document.getElementById("bboxSizeText"),
     bboxWidthText: document.getElementById("bboxWidthText"),
     bboxHeightText: document.getElementById("bboxHeightText"),
     labelsEditor: document.getElementById("labelsEditor"),
+    existingLabelPicker: document.getElementById("existingLabelPicker"),
     bboxGrid: document.getElementById("bboxGrid"),
     addKeypointBtn: document.getElementById("addKeypointBtn"),
     keypointList: document.getElementById("keypointList"),
@@ -174,7 +181,9 @@
       widthMin: "",
       widthMax: "",
       heightMin: "",
-      heightMax: ""
+      heightMax: "",
+      boxCountMin: "",
+      boxCountMax: ""
     },
     labelOptions: [],
     labelSelections: [],
@@ -183,6 +192,7 @@
     currentImage: "",
     currentImageIndex: -1,
     selectedObjectIndex: -1,
+    allObjectsSelected: false,
     zoom: 1,
     panX: 0,
     panY: 0,
@@ -232,6 +242,7 @@
   const preloadImages = new Map();
   let imageWorker = null;
   let loadingFileName = null;
+  let copiedObject = null;
   let draftTimer = null, restoringDraft = true, draftRevision = 0;
   let changedDuringRestore = false, applyingDraft = false;
   let draftDataRevision = 0, savedDraftDataRevision = -1, savedDraftData;
@@ -338,7 +349,7 @@
           els.imageFilter.value = saved.filters.image || "";
           els.imageMatchMode.value = saved.filters.imageMode === "exact" ? "exact" : "contains";
           els.labelFilter.value = saved.filters.label || "";
-          ["widthMin", "widthMax", "heightMin", "heightMax"].forEach(key => { els[key + "Filter"].value = saved.filters[key] ?? ""; });
+          ["widthMin", "widthMax", "heightMin", "heightMax", "boxCountMin", "boxCountMax"].forEach(key => { els[key + "Filter"].value = saved.filters[key] ?? ""; });
           state.filteredImageNames = getVisibleImageNames();
           renderImageControls();
           refreshLabelOptions();
@@ -401,7 +412,12 @@
     window.yoloExporter?.markChanged();
     if (!state.data) return;
     draftDataRevision += 1;
-    state.undoHistory.push({ image: state.currentImage, entry: cloneData(state.data[state.currentImage]), objectIndex: state.selectedObjectIndex });
+    state.undoHistory.push({
+      image: state.currentImage,
+      entry: cloneData(state.data[state.currentImage]),
+      objectIndex: state.selectedObjectIndex,
+      allObjectsSelected: state.allObjectsSelected
+    });
     scheduleDraftSave();
   }
 
@@ -458,7 +474,8 @@
     scheduleDraftSave();
     state.pendingKeypointPlacement = null;
     const objects = currentObjects();
-    state.selectedObjectIndex = objects.length
+    state.allObjectsSelected = !!previous.allObjectsSelected && objects.length > 0;
+    state.selectedObjectIndex = objects.length && !state.allObjectsSelected
       ? Math.max(0, Math.min(state.selectedObjectIndex, objects.length - 1))
       : -1;
     refreshImageMeta(state.currentImage);
@@ -600,7 +617,7 @@
         button.dataset[view.buttonDatasetKey] = String(i);
         button.textContent = view.getLabel(view.items[i], i);
         button.title = container === els.imageList ? String(view.items[i]) : button.textContent;
-        if (i === view.selectedIndex) {
+        if (i === view.selectedIndex || (container === els.objectList && state.allObjectsSelected)) {
           button.classList.add("active");
         }
         row.appendChild(checkbox);
@@ -856,6 +873,12 @@
 
   function renderLabelOptions(labels) {
     const items = Array.isArray(labels) ? labels : [];
+    if (items.length !== state.labelOptions.length || items.some((label, index) => label !== state.labelOptions[index])) {
+      const picker = els.existingLabelPicker;
+      picker.options.length = 1;
+      for (const label of items) picker.add(new Option(label, label));
+    }
+    els.existingLabelPicker.disabled = els.labelsEditor.disabled || !items.length;
     const originalOptions = [NEGATIVE_LABEL_FILTER].concat(items);
     const availableKeys = new Set(originalOptions.map(labelValueKey));
     state.labelOptions = items.slice();
@@ -1016,6 +1039,8 @@
     const widthMax = filters.widthMax === "" ? null : Number(filters.widthMax);
     const heightMin = filters.heightMin === "" ? null : Number(filters.heightMin);
     const heightMax = filters.heightMax === "" ? null : Number(filters.heightMax);
+    const boxCountMin = filters.boxCountMin === "" ? null : Number(filters.boxCountMin);
+    const boxCountMax = filters.boxCountMax === "" ? null : Number(filters.boxCountMax);
 
     return function filterImage(name) {
       const meta = state.imageMeta.get(name);
@@ -1027,6 +1052,8 @@
         } else if (!path.includes(nameFilter)) return false;
       }
       if (!meta || !matchLabels(meta.labels)) return false;
+      if (boxCountMin !== null && meta.objectCount < boxCountMin) return false;
+      if (boxCountMax !== null && meta.objectCount > boxCountMax) return false;
       if (widthMin !== null || widthMax !== null || heightMin !== null || heightMax !== null) {
         const size = state.knownImageSizes.get(name);
         if (!size) return false;
@@ -1058,6 +1085,8 @@
     if (filters.labelExact.length) parts.push("labels：" + filters.labelExact.map(labelOptionText).join("、"));
     else if (filters.label.trim()) parts.push("labels 包含：" + filters.label.trim());
     if ([filters.widthMin, filters.widthMax, filters.heightMin, filters.heightMax].some(value => String(value).trim() !== "")) parts.push("宽高筛选（仅已知尺寸）");
+    if (filters.boxCountMin !== "") parts.push("框数 ≥ " + filters.boxCountMin);
+    if (filters.boxCountMax !== "") parts.push("框数 ≤ " + filters.boxCountMax);
     const output = document.getElementById("filterStatus");
     output.textContent = (parts.length ? "筛选已生效：" : "全部图片：") + state.filteredImageNames.length + "/" + state.imageNames.length
       + (parts.length ? " · " + parts.join("；") : "");
@@ -1192,7 +1221,9 @@
     els.widthMaxFilter.value = "";
     els.heightMinFilter.value = "";
     els.heightMaxFilter.value = "";
-    state.appliedFilters = { image: "", imageMode: "contains", label: "", labelExact: [], widthMin: "", widthMax: "", heightMin: "", heightMax: "" };
+    els.boxCountMinFilter.value = "";
+    els.boxCountMaxFilter.value = "";
+    state.appliedFilters = { image: "", imageMode: "contains", label: "", labelExact: [], widthMin: "", widthMax: "", heightMin: "", heightMax: "", boxCountMin: "", boxCountMax: "" };
     state.showContainedBoxes = false;
     if (state.batchPreview) state.batchOffset = 0;
     renderImageControls();
@@ -1202,6 +1233,13 @@
   }
 
   async function applyFilters() {
+    if (!els.boxCountMinFilter.reportValidity() || !els.boxCountMaxFilter.reportValidity()) return;
+    const boxCountMin = els.boxCountMinFilter.value;
+    const boxCountMax = els.boxCountMaxFilter.value;
+    if (boxCountMin !== "" && boxCountMax !== "" && Number(boxCountMin) > Number(boxCountMax)) {
+      document.getElementById("filterStatus").textContent = "最少标注框数量不能大于最多标注框数量";
+      return;
+    }
     cancelFiltering();
     const jobId = filterJobId;
     setLabelFilterMenuOpen(false);
@@ -1215,7 +1253,9 @@
       widthMin: els.widthMinFilter.value,
       widthMax: els.widthMaxFilter.value,
       heightMin: els.heightMinFilter.value,
-      heightMax: els.heightMaxFilter.value
+      heightMax: els.heightMaxFilter.value,
+      boxCountMin,
+      boxCountMax
     };
     if (state.batchPreview) state.batchOffset = 0;
     const names = state.imageNames;
@@ -1247,6 +1287,7 @@
     refreshLabelZoom();
     renderAnnotationOverlays();
     setStatus("已刷新筛选结果: " + state.filteredImageNames.length + "/" + state.imageNames.length, 100);
+    scheduleDraftSave();
   }
 
   function exportText() {
@@ -1346,6 +1387,7 @@
         state.currentImage = "";
         state.currentImageIndex = -1;
         state.selectedObjectIndex = -1;
+        state.allObjectsSelected = false;
         setStatus("加载失败: " + message.message, 0);
         renderFull();
         return;
@@ -1400,6 +1442,7 @@
     state.currentImage = "";
     state.currentImageIndex = -1;
     state.selectedObjectIndex = -1;
+    state.allObjectsSelected = false;
     state.selectedImages.clear();
     const firstImage = state.imageNames[0] || "";
     setStatus("已加载 " + state.imageNames.length + " 张图片，" + payload.objectTotal + " 个 objects", 70);
@@ -1438,6 +1481,7 @@
       state.currentImage = "";
       state.currentImageIndex = -1;
       state.selectedObjectIndex = -1;
+      state.allObjectsSelected = false;
       state.selectedImages.clear();
       setStatus("加载失败: " + error.message, 0);
       renderFull();
@@ -1470,6 +1514,7 @@
     const filters = state.appliedFilters;
     document.getElementById("filterModeIndicator").hidden = !state.data || !(filters.image.trim()
       || hasAppliedLabelFilter()
+      || filters.boxCountMin !== "" || filters.boxCountMax !== ""
       || [filters.widthMin, filters.widthMax, filters.heightMin, filters.heightMax].some(value => String(value).trim() !== ""));
     const visibleNames = Array.isArray(resultNames) ? resultNames : getVisibleImageNames();
     const batchItemsChanged = visibleNames.length !== state.filteredImageNames.length
@@ -1543,21 +1588,9 @@
         }
         context.stroke();
 
-        if (state.showBoxLabels) {
-          const labels = Array.isArray(obj.labels) ? obj.labels : [];
-          const label = labels.length ? labels[0] : "object " + (objectIndex + 1);
-          const minX = Math.min(points[0][0], points[1][0], points[2][0], points[3][0]);
-          const minY = Math.min(points[0][1], points[1][1], points[2][1], points[3][1]);
-          context.font = "700 " + Math.max(8, state.labelFontSize) * inverseScale + "px Microsoft YaHei";
-          context.textBaseline = "alphabetic";
-          context.lineJoin = "round";
-          context.lineWidth = Math.max(1.5, state.labelFontSize * 0.22) * inverseScale;
-          context.strokeStyle = "rgba(0,0,0,0.8)";
-          context.fillStyle = "#ffffff";
-          const labelY = Math.max(16 * inverseScale, minY - 8 * inverseScale);
-          context.strokeText(label, minX, labelY);
-          context.fillText(label, minX, labelY);
-        }
+        drawObjectLabel(context, points, obj, objectIndex, transform.scale, {
+          left: 0, top: 0, right: image.naturalWidth, bottom: image.naturalHeight
+        });
         context.restore();
       }
 
@@ -1609,7 +1642,7 @@
     if (state.batchPreview) renderBatchPreviewOverlays();
   }
 
-  function renderBatchPreview() {
+  function renderBatchPreview(highlightCurrent = false) {
     const names = state.filteredImageNames;
     const gridSize = normalizeBatchGridSize(state.batchGridSize);
     const previewWindow = getBatchPreviewWindow(names.length, gridSize, state.batchOffset);
@@ -1632,6 +1665,11 @@
 
       button.type = "button";
       button.className = "batch-preview-item";
+      if (name === state.currentImage) {
+        button.classList.add("is-current");
+        button.setAttribute("aria-current", "true");
+        if (highlightCurrent) button.classList.add("is-returning");
+      }
       button.dataset.batchImageIndex = String(absoluteIndex);
       button.dataset.batchImageName = name;
       button.title = (absoluteIndex + 1) + ". " + name;
@@ -1683,23 +1721,22 @@
     state.batchWheelDelta = 0;
     setHoverTarget({ kind: "none", index: -1 });
     if (nextEnabled) {
+      if (state.allObjectsSelected) selectObject(-1);
       state.batchGridSize = normalizeBatchGridSize(els.batchGridSizeInput.value);
       const currentIndex = state.filteredImageNames.indexOf(state.currentImage);
-      const requestedStart = currentIndex >= 0
-        ? Math.floor(currentIndex / state.batchGridSize) * state.batchGridSize
-        : 0;
-      state.batchOffset = getBatchPreviewWindow(
+      state.batchOffset = getBatchPreviewStart(
         state.filteredImageNames.length,
         state.batchGridSize,
-        requestedStart
-      ).start;
+        state.batchOffset,
+        currentIndex
+      );
       state.pendingKeypointPlacement = null;
     }
 
     renderBatchPreviewMode();
     renderImageNavButtons();
     if (nextEnabled) {
-      renderBatchPreview();
+      renderBatchPreview(true);
       const previewWindow = getBatchPreviewWindow(
         state.filteredImageNames.length,
         state.batchGridSize,
@@ -1746,19 +1783,49 @@
     objectListView.setItems(labels, state.selectedObjectIndex);
   }
 
+  const hiddenAttrFields = new Set();
+
+  function getObjectAttrEntries(attrs) {
+    if (attrs == null) return [];
+    return typeof attrs === "object" && !Array.isArray(attrs) ? Object.entries(attrs) : [["attrs", attrs]];
+  }
+
+  function renderObjectAttrOptions() {
+    const names = new Set(currentObjects().flatMap(obj => getObjectAttrEntries(obj.attrs).map(([name]) => name)));
+    els.objectAttrsOptions.hidden = !names.size;
+    const fragment = document.createDocumentFragment();
+    for (const name of names) {
+      const label = document.createElement("label");
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = !hiddenAttrFields.has(name);
+      checkbox.addEventListener("change", () => {
+        if (checkbox.checked) hiddenAttrFields.delete(name);
+        else hiddenAttrFields.add(name);
+        renderAnnotationOverlays();
+      });
+      label.append(checkbox, name);
+      fragment.appendChild(label);
+    }
+    els.objectAttrsFields.replaceChildren(fragment);
+  }
+
   function renderEditor() {
     const obj = currentObject();
     const editable = state.editMode && !!obj;
     els.editModeBtn.classList.toggle("active", state.editMode);
     els.editModeBtn.setAttribute("aria-pressed", String(state.editMode));
     els.editModeBtn.title = state.editMode ? "关闭标注编辑" : "开启标注编辑";
-    els.addRectangleBtn.disabled = !state.editMode || !state.currentImage;
-    els.addQuadrilateralBtn.disabled = !state.editMode || !state.currentImage;
-    els.selectedBadge.textContent = obj ? "#" + (state.selectedObjectIndex + 1) : "未选中";
+    els.addRectangleBtn.disabled = els.addQuadrilateralBtn.disabled = !canInsertObject();
+    els.selectedBadge.textContent = state.allObjectsSelected
+      ? "已选中 " + currentObjects().length + " 个框"
+      : obj ? "#" + (state.selectedObjectIndex + 1) : "未选中";
     renderBboxDimensions(obj);
+    renderObjectAttrOptions();
     els.labelsEditor.disabled = !editable;
+    els.existingLabelPicker.disabled = !editable || !state.labelOptions.length;
     els.applyObjectBtn.disabled = !editable;
-    els.deleteObjectBtn.disabled = !editable;
+    els.deleteObjectBtn.disabled = !state.editMode || (!obj && !state.allObjectsSelected);
     els.addKeypointBtn.disabled = !editable;
     els.labelsEditor.value = obj ? (obj.labels || []).join("\n") : "";
     renderKeypointPlacementButton();
@@ -1864,13 +1931,11 @@
       els.nextImageBtn.hidden = true;
       return;
     }
-    const names = state.filteredImageNames.length ? state.filteredImageNames : state.imageNames;
-    const index = names.indexOf(state.currentImage);
-    const hasImage = index >= 0;
+    const hasImage = !!state.currentImage;
     els.prevImageBtn.hidden = !hasImage;
     els.nextImageBtn.hidden = !hasImage;
-    els.prevImageBtn.disabled = !hasImage || index <= 0;
-    els.nextImageBtn.disabled = !hasImage || index >= names.length - 1;
+    els.prevImageBtn.disabled = !getAdjacentFilteredImage(state.imageNames, state.filteredImageNames, state.currentImage, -1);
+    els.nextImageBtn.disabled = !getAdjacentFilteredImage(state.imageNames, state.filteredImageNames, state.currentImage, 1);
   }
 
   function renderSliderValues() {
@@ -2031,7 +2096,7 @@
     const tolerance = 4 / getOverlayScale();
     let bestIndex = -1, bestArea = Infinity;
     for (let i = objects.length - 1; i >= 0; i -= 1) {
-      if (i !== state.selectedObjectIndex && !isObjectVisibleInOverlay(objects[i], i, objects, containers)) continue;
+      if (!state.allObjectsSelected && i !== state.selectedObjectIndex && !isObjectVisibleInOverlay(objects[i], i, objects, containers)) continue;
       const points = bboxToPoints(objects[i].bbox);
       const inside = pointInPolygon(imageX, imageY, points);
       const nearEdge = points.some((point, index) => {
@@ -2144,7 +2209,7 @@
       overlayContext.lineTo(points[i][0], points[i][1]);
     }
     overlayContext.closePath();
-    overlayContext.lineWidth = (state.boxStrokeWidth + (hovered ? 1.5 + pulse : 0)) / getOverlayScale();
+    overlayContext.lineWidth = (state.boxStrokeWidth + (active ? 1.5 : 0) + pulse) / getOverlayScale();
     overlayContext.strokeStyle = color;
     if (hovered) {
       overlayContext.shadowColor = colorWithAlpha(color, 0.38 + pulse * 0.24);
@@ -2160,22 +2225,39 @@
     overlayContext.restore();
   }
 
-  function drawLabel(points, label) {
-    if (!state.showBoxLabels || !label) return;
+  function drawObjectLabel(context, points, obj, index, scale, bounds) {
+    if (!state.showBoxLabels) return;
     const minX = Math.min(points[0][0], points[1][0], points[2][0], points[3][0]);
     const minY = Math.min(points[0][1], points[1][1], points[2][1], points[3][1]);
-    overlayContext.save();
-    overlayContext.font = "700 " + getRenderedLabelFontSize() / getOverlayScale() + "px Microsoft YaHei";
-    overlayContext.textBaseline = "alphabetic";
-    overlayContext.lineJoin = "round";
-    overlayContext.lineWidth = getRenderedLabelStrokeWidth() / getOverlayScale();
-    overlayContext.strokeStyle = "rgba(0,0,0,0.8)";
-    overlayContext.fillStyle = "#ffffff";
-    const x = minX;
-    const y = Math.max(16 / getOverlayScale(), minY - 8 / getOverlayScale());
-    overlayContext.strokeText(label, x, y);
-    overlayContext.fillText(label, x, y);
-    overlayContext.restore();
+    if (minX >= bounds.right || minY >= bounds.bottom
+      || points.every(([x]) => x < bounds.left) || points.every(([, y]) => y < bounds.top)) return;
+    const lines = [obj.labels?.[0] || "object " + (index + 1)];
+    for (const [name, value] of getObjectAttrEntries(obj.attrs)) {
+      if (!hiddenAttrFields.has(name)) {
+        lines.push(name + "：" + (typeof value === "string" ? value : JSON.stringify(value)));
+      }
+    }
+    const fontSize = getRenderedLabelFontSize() / scale;
+    const spacing = fontSize * 1.25;
+    const minBaseline = bounds.top + Math.max(fontSize, 16 / scale);
+    const maxBaseline = Math.max(minBaseline, bounds.bottom - spacing * (lines.length - 1));
+    const x = Math.max(bounds.left, Math.min(minX, bounds.right - 48 / scale));
+    const y = Math.max(minBaseline, Math.min(maxBaseline, minY - 8 / scale));
+    const maxWidth = bounds.right - x;
+    if (maxWidth <= 0) return;
+    context.save();
+    context.font = "700 " + fontSize + "px Microsoft YaHei";
+    context.textBaseline = "alphabetic";
+    context.lineJoin = "round";
+    context.lineWidth = getRenderedLabelStrokeWidth() / scale;
+    context.strokeStyle = "rgba(0,0,0,0.8)";
+    context.fillStyle = "#ffffff";
+    lines.forEach((line, lineIndex) => {
+      const baseline = y + lineIndex * spacing;
+      context.strokeText(line, x, baseline, maxWidth);
+      context.fillText(line, x, baseline, maxWidth);
+    });
+    context.restore();
   }
 
   function drawKeypoints(keypoints, color, active) {
@@ -2273,18 +2355,25 @@
     overlayContext.setTransform(dpr, 0, 0, dpr, 0, 0);
     overlayContext.translate(state.panX, state.panY);
     overlayContext.scale(state.zoom, state.zoom);
+    const scale = state.zoom;
+    const labelBounds = {
+      left: -state.panX / scale,
+      top: -state.panY / scale,
+      right: (els.overlayCanvas.clientWidth - state.panX) / scale,
+      bottom: (els.overlayCanvas.clientHeight - state.panY) / scale
+    };
     const objects = currentObjects();
     const containerBboxes = state.showContainedBoxes ? getFilteredContainerBboxes(objects) : [];
     objects.forEach(function eachObject(obj, index) {
-      if (index !== state.selectedObjectIndex && !isObjectVisibleInOverlay(obj, index, objects, containerBboxes)) return;
+      const active = state.allObjectsSelected || index === state.selectedObjectIndex;
+      if (!active && !isObjectVisibleInOverlay(obj, index, objects, containerBboxes)) return;
       const points = bboxToPoints(obj.bbox);
       const color = getObjectColor(obj, index);
-      const active = index === state.selectedObjectIndex;
-      const hovered = active && !state.drag && !state.pan;
+      const hovered = index === state.selectedObjectIndex && !state.drag && !state.pan;
       if (state.showBoxes || active) {
         drawPolygon(points, color, "rgba(37,99,235,0.14)", active, hovered);
-        if (active && state.hoverTarget.kind === "edge") drawHoverEdge(points, state.hoverTarget.index, color);
-        drawLabel(points, obj.labels && obj.labels.length ? obj.labels[0] : "object " + (index + 1));
+        if (hovered && state.hoverTarget.kind === "edge") drawHoverEdge(points, state.hoverTarget.index, color);
+        drawObjectLabel(overlayContext, points, obj, index, scale, labelBounds);
       }
       if (state.showKeypoints) {
         const keypoints = getObjectKeypointPoints(obj);
@@ -2420,6 +2509,7 @@
     state.currentImage = nextName;
     state.currentImageIndex = nextName ? state.imageNames.indexOf(nextName) : -1;
     state.selectedObjectIndex = -1;
+    state.allObjectsSelected = false;
     updateImageSelection();
     if (window.AttributeUI.enabled()) {
       state.selectedObjectIndex = currentObjects().findIndex(obj => matchesAppliedOverlayFilter(obj));
@@ -2448,20 +2538,17 @@
   }
 
   function selectAdjacentImage(step) {
-    const names = state.filteredImageNames.length ? state.filteredImageNames : state.imageNames;
-    const index = names.indexOf(state.currentImage);
-    if (index < 0) return;
-    const nextIndex = Math.max(0, Math.min(names.length - 1, index + step));
-    if (nextIndex === index) return;
-    selectImage(names[nextIndex], { scrollList: true });
+    const name = getAdjacentFilteredImage(state.imageNames, state.filteredImageNames, state.currentImage, step);
+    if (name) selectImage(name, { scrollList: true });
   }
 
-  function selectObject(index) {
+  function selectObject(index, selectAll = false) {
     scheduleDraftSave();
     if (state.pendingKeypointPlacement && state.pendingKeypointPlacement.objectIndex !== index) {
       state.pendingKeypointPlacement = null;
     }
     state.selectedObjectIndex = index;
+    state.allObjectsSelected = selectAll;
     objectListView.rerender(state.selectedObjectIndex);
     renderEditor();
     renderBoxVisibilityToggle();
@@ -2470,12 +2557,13 @@
   }
 
   function cancelCanvasSelection() {
-    const hadSelection = state.selectedObjectIndex >= 0
+    const hadSelection = state.allObjectsSelected || state.selectedObjectIndex >= 0
       || !!state.pendingKeypointPlacement
       || !!state.drag
       || !!state.pan
       || state.hoverTarget.kind !== "none";
     state.selectedObjectIndex = -1;
+    state.allObjectsSelected = false;
     state.pendingKeypointPlacement = null;
     state.drag = null;
     state.pan = null;
@@ -2656,41 +2744,93 @@
   }
 
   function addObject(boxType) {
-    if (!state.editMode) return;
-    if (!state.currentImage || !state.data) return;
-    const width = els.mainImage.naturalWidth || 200;
-    const height = els.mainImage.naturalHeight || 160;
-    const left = Math.round(width * 0.35);
-    const top = Math.round(height * 0.35);
-    const right = Math.round(width * 0.65);
-    const bottom = Math.round(height * 0.65);
-    const objects = currentObjects();
-    recordUndoSnapshot();
-    objects.push({
+    if (!canInsertObject()) return;
+    const width = els.mainImage.naturalWidth;
+    const height = els.mainImage.naturalHeight;
+    let viewLeft = Math.max(0, -state.panX / state.zoom);
+    let viewTop = Math.max(0, -state.panY / state.zoom);
+    let viewRight = Math.min(width, (els.canvasShell.clientWidth - state.panX) / state.zoom);
+    let viewBottom = Math.min(height, (els.canvasShell.clientHeight - state.panY) / state.zoom);
+    if (viewRight <= viewLeft || viewBottom <= viewTop) {
+      resetImageView();
+      viewLeft = viewTop = 0;
+      viewRight = width;
+      viewBottom = height;
+    }
+    const left = Math.floor(viewLeft + (viewRight - viewLeft) * 0.35);
+    const top = Math.floor(viewTop + (viewBottom - viewTop) * 0.35);
+    const right = Math.ceil(viewLeft + (viewRight - viewLeft) * 0.65);
+    const bottom = Math.ceil(viewTop + (viewBottom - viewTop) * 0.65);
+    insertObject({
       labels: ["new_object"],
       bbox: [left, top, right, top, right, bottom, left, bottom],
       // box_type controls vertex editing: rectangle keeps perpendicular edges, quadrilateral is free-form.
       attrs: { box_type: boxType }
-    });
+    }, boxType === "rectangle" ? "已新增矩形框" : "已新增四点框");
+  }
+
+  function canInsertObject() {
+    return state.editMode && !state.batchPreview && !state.drag && !state.pan
+      && !!state.data?.[state.currentImage] && els.mainImage.complete && els.mainImage.naturalWidth > 0;
+  }
+
+  function insertObject(object, status) {
+    const objects = currentObjects();
+    recordUndoSnapshot();
+    objects.push(object);
     state.selectedObjectIndex = objects.length - 1;
+    state.allObjectsSelected = false;
+    state.pendingKeypointPlacement = null;
     refreshImageMeta(state.currentImage);
     refreshLabelOptions();
     renderImageControls();
-    setStatus(boxType === "rectangle" ? "已新增矩形框" : "已新增四点框", 100);
+    setStatus(status, 100);
     renderAll();
   }
 
+  function getPasteOffset(coordinates, limit, distance) {
+    const forward = limit - Math.max(...coordinates);
+    const backward = Math.min(...coordinates);
+    if (forward >= distance || forward >= backward) return Math.min(forward, distance);
+    return -Math.min(backward, distance);
+  }
+
+  function pasteCopiedObject() {
+    const { bbox } = copiedObject;
+    const width = els.mainImage.naturalWidth;
+    const height = els.mainImage.naturalHeight;
+    if (bbox.some((value, index) => value < 0 || value > (index % 2 === 0 ? width : height))) {
+      setStatus("复制的框超出当前图片范围", 0);
+      return;
+    }
+    const distance = Math.round(16 / state.zoom);
+    const dx = getPasteOffset([bbox[0], bbox[2], bbox[4], bbox[6]], width, distance);
+    const dy = getPasteOffset([bbox[1], bbox[3], bbox[5], bbox[7]], height, distance);
+    const object = cloneData(copiedObject);
+    object.bbox = bbox.map((value, index) => value + (index % 2 === 0 ? dx : dy));
+    object.keypoints?.points.forEach(point => {
+      if (isMissingKeypoint(point)) return;
+      point[0] += dx;
+      point[1] += dy;
+    });
+    insertObject(object, dx || dy ? "已粘贴标注框" : "已粘贴标注框，框已占满图片");
+  }
+
   function deleteObject() {
-    if (!state.editMode) return;
+    if (!state.editMode || state.batchPreview || state.drag || state.pan) return;
     const objects = currentObjects();
-    if (state.selectedObjectIndex < 0 || state.selectedObjectIndex >= objects.length) return;
+    if (!objects.length || (!state.allObjectsSelected && !currentObject())) return;
+    const deletedCount = state.allObjectsSelected ? objects.length : 1;
     recordUndoSnapshot();
-    objects.splice(state.selectedObjectIndex, 1);
+    if (state.allObjectsSelected) objects.length = 0;
+    else objects.splice(state.selectedObjectIndex, 1);
+    state.allObjectsSelected = false;
+    state.pendingKeypointPlacement = null;
     state.selectedObjectIndex = Math.min(state.selectedObjectIndex, objects.length - 1);
     refreshImageMeta(state.currentImage);
     refreshLabelOptions();
     renderImageControls();
-    setStatus("已删除选中 object", 100);
+    setStatus("已删除 " + deletedCount + " 个框", 100);
     renderAll();
   }
 
@@ -3263,7 +3403,7 @@
     els.labelFilter.focus();
   });
   els.imageMatchMode.addEventListener("change", applyFilters);
-  [els.imageFilter, els.labelFilter, els.widthMinFilter, els.widthMaxFilter, els.heightMinFilter, els.heightMaxFilter]
+  [els.imageFilter, els.labelFilter, els.widthMinFilter, els.widthMaxFilter, els.heightMinFilter, els.heightMaxFilter, els.boxCountMinFilter, els.boxCountMaxFilter]
     .forEach(function bindFilterEnter(input) {
       input.addEventListener("keydown", function onfilterkeydown(event) {
         if (event.key !== "Enter") return;
@@ -3311,6 +3451,7 @@
   });
   els.mainImage.addEventListener("error", function onerror() {
     syncCanvasSize();
+    renderEditor();
     renderOverlay();
     setStatus("图片加载失败，请检查 prefix: " + state.currentImage, 0);
   });
@@ -3466,6 +3607,14 @@
   els.addKeypointBtn.addEventListener("click", addKeypoint);
   els.applyObjectBtn.addEventListener("click", applyEditor);
   els.labelsEditor.addEventListener("change", applyEditor);
+  els.existingLabelPicker.addEventListener("change", function replaceWithExistingLabel() {
+    const picker = els.existingLabelPicker;
+    const label = picker.value;
+    picker.selectedIndex = 0;
+    if (!label || !state.editMode || !currentObject() || els.labelsEditor.value === label) return;
+    els.labelsEditor.value = label;
+    applyEditor();
+  });
   els.keypointList.addEventListener("change", applyKeypointEditor);
   els.keypointList.addEventListener("click", function onkeypointaction(event) {
     const button = event.target.closest("[data-keypoint-action]");
@@ -3501,12 +3650,31 @@
     }
   }, true);
   document.addEventListener("keydown", function onkeydown(event) {
-    if (document.getElementById("attrsConfigDialog").open) return;
+    if (document.querySelector("dialog[open]")) return;
     if (isCancelSelectionKey(event.key)) {
       if (cancelCanvasSelection()) event.preventDefault();
       return;
     }
     if (shouldIgnoreImageShortcut(event)) return;
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) {
+      const key = event.key.toLowerCase();
+      if (key === "a" && !state.batchPreview && !state.drag && !state.pan && currentObjects().length) {
+        event.preventDefault();
+        if (!state.allObjectsSelected) selectObject(-1, true);
+        return;
+      }
+      if (key === "c" && !state.batchPreview && currentObject() && window.getSelection()?.isCollapsed !== false) {
+        event.preventDefault();
+        copiedObject = cloneData(currentObject());
+        setStatus("已复制标注框", 100);
+        return;
+      }
+      if (key === "v" && copiedObject && canInsertObject()) {
+        event.preventDefault();
+        if (!event.repeat) pasteCopiedObject();
+        return;
+      }
+    }
     if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === "z") {
       if ((state.editMode || window.AttributeUI.enabled()) && state.undoHistory.size() > 0) {
         event.preventDefault();
@@ -3515,9 +3683,9 @@
       return;
     }
     if (event.key === "Delete") {
-      if (state.editMode && currentObject()) {
+      if (state.editMode && !state.batchPreview && (state.allObjectsSelected || currentObject())) {
         event.preventDefault();
-        deleteObject();
+        if (!event.repeat) deleteObject();
       }
       return;
     }
@@ -3546,6 +3714,7 @@
     batchPreview: () => state.batchPreview,
     canUndo: () => state.undoHistory.size() > 0,
     recordUndo: recordUndoSnapshot,
+    refreshObjectAttrs: () => { renderObjectAttrOptions(); renderAnnotationOverlays(); },
     saveDraft: scheduleDraftSave,
     undo: undoLastChange,
     selectObject: selectObject,

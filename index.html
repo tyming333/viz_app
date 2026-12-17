@@ -70,6 +70,10 @@
               <span id="jsonFileNameText" class="file-picker-name" title="未选择文件" aria-hidden="true">未选择文件</span>
             </div>
           </label>
+          <label class="attribute-import-option">
+            <input id="attrsValidateImports" type="checkbox" autocomplete="off" />
+            <span>校验并复用已有属性标注</span>
+          </label>
           <button id="clearWorkspaceBtn" type="button">清空工作内容</button>
           <!-- 保留隐藏的数据载体，供文件导入、解析和导出流程使用；不在左侧显示 JSON 文本框。 -->
           <input id="jsonInput" type="hidden" />
@@ -136,6 +140,13 @@
                 </div>
               </label>
             </div>
+              <div class="range-field" role="group" aria-labelledby="boxCountFilterLabel">
+                <span id="boxCountFilterLabel">标注框数量</span>
+                <div class="range-inputs">
+                  <input id="boxCountMinFilter" type="number" min="0" step="1" placeholder="最少" aria-label="最少标注框数量" />
+                  <input id="boxCountMaxFilter" type="number" min="0" step="1" placeholder="最多" aria-label="最多标注框数量" />
+                </div>
+              </div>
               <div class="filter-note">
                 <span id="knownSizeText" title="宽高筛选基于已知图像尺寸 0/0">尺寸已知 0/0</span>
                 <div class="filter-actions">
@@ -291,11 +302,18 @@
             <span>labels, 每行一个</span>
             <textarea id="labelsEditor" spellcheck="false"></textarea>
           </label>
+          <select id="existingLabelPicker" aria-label="选择已有标签替换当前标签" disabled>
+            <option value="">选择已有标签</option>
+          </select>
           <div class="bbox-grid" id="bboxGrid"></div>
           <div class="bbox-dimensions" aria-label="外接矩形宽高">
             <span>宽 <output id="bboxWidthText">—</output></span>
             <span>高 <output id="bboxHeightText">—</output></span>
           </div>
+          <details id="objectAttrsOptions" hidden>
+            <summary>显示属性字段</summary>
+            <div id="objectAttrsFields"></div>
+          </details>
           <div class="keypoint-editor">
             <div class="keypoint-editor-title">
               <span>关键点</span>
