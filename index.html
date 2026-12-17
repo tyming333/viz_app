@@ -170,7 +170,7 @@
             <span>当前图片</span>
             <div class="image-picker-controls">
               <input id="currentImageText" type="text" readonly value="" title="可选中复制当前图片名" />
-              <output id="imageIndexText" title="当前图片序号">-</output>
+              <output id="imageIndexText" title="当前图片或可见范围 / 筛选结果总数">-</output>
             </div>
           </label>
           <div class="toolbar-actions">
@@ -187,10 +187,12 @@
               <span>px</span>
             </div>
             <button id="resetViewBtn" type="button">复位</button>
-            <div class="batch-size-control" role="group" aria-label="批量预览及网格大小">
+            <div class="batch-size-control" role="group" aria-label="批量预览布局">
               <button id="batchPreviewBtn" type="button" aria-pressed="false">批量预览</button>
-              <label for="batchGridSizeInput">N</label>
-              <input id="batchGridSizeInput" type="number" min="2" max="10" step="1" value="3" inputmode="numeric" aria-label="批量预览每行每列图片数" title="每行和每列显示的图片数量，范围 2 到 10" />
+              <label for="batchColumnsInput">列数</label>
+              <input id="batchColumnsInput" type="number" min="2" max="10" step="1" value="3" inputmode="numeric" title="每行图片数量，范围 2 到 10" />
+              <label for="batchRowsInput">每屏行数</label>
+              <input id="batchRowsInput" type="number" min="2" max="10" step="1" value="3" inputmode="numeric" title="每屏显示的完整行数，范围 2 到 10" />
             </div>
           </div>
 
@@ -250,8 +252,11 @@
           <div id="stage" class="stage">
             <img id="mainImage" alt="" />
           </div>
-          <div id="batchPreviewGrid" class="batch-preview-grid" aria-label="批量图片预览" hidden></div>
+          <div id="batchPreviewGrid" class="batch-preview-grid" aria-label="批量图片预览" hidden>
+            <div id="batchPreviewSpacer"><div id="batchPreviewTiles"></div></div>
+          </div>
           <canvas id="overlayCanvas" aria-label="objects overlay"></canvas>
+          <div id="canvasCategoryChoices" role="group" aria-label="选择类别" hidden></div>
           <div id="emptyState" class="empty-state">
             <strong>未加载数据</strong>
             <span>输入 prefix 和 JSON 后开始查看 objects 框。</span>
@@ -310,10 +315,13 @@
             <span>宽 <output id="bboxWidthText">—</output></span>
             <span>高 <output id="bboxHeightText">—</output></span>
           </div>
-          <details id="objectAttrsOptions" hidden>
-            <summary>显示属性字段</summary>
-            <div id="objectAttrsFields"></div>
-          </details>
+          <div class="object-attrs-controls">
+            <button id="objectAttrsToggle" type="button" aria-pressed="true">显示属性</button>
+            <details id="objectAttrsOptions" hidden>
+              <summary>显示属性字段</summary>
+              <div id="objectAttrsFields"></div>
+            </details>
+          </div>
           <div class="keypoint-editor">
             <div class="keypoint-editor-title">
               <span>关键点</span>

@@ -1,4 +1,4 @@
-﻿(function () {
+(function () {
   "use strict";
 
   const {
@@ -28,10 +28,7 @@
     isCancelSelectionKey,
     getContainTransform,
     createUndoHistory,
-    normalizeBatchGridSize,
-    getBatchPreviewWindow,
-    getBatchPreviewStart,
-    advanceBatchPreviewOffset
+    normalizeBatchGridSize
   } = window.ViewerCore;
 
   // 所有参数只调整底图显示；默认值为原图，锐化/灰度 0 表示关闭。
@@ -84,11 +81,14 @@
     stage: document.getElementById("stage"),
     mainImage: document.getElementById("mainImage"),
     batchPreviewGrid: document.getElementById("batchPreviewGrid"),
+    batchPreviewSpacer: document.getElementById("batchPreviewSpacer"),
+    batchPreviewTiles: document.getElementById("batchPreviewTiles"),
     overlayCanvas: document.getElementById("overlayCanvas"),
     emptyState: document.getElementById("emptyState"),
     prevImageBtn: document.getElementById("prevImageBtn"),
     nextImageBtn: document.getElementById("nextImageBtn"),
-    batchGridSizeInput: document.getElementById("batchGridSizeInput"),
+    batchColumnsInput: document.getElementById("batchColumnsInput"),
+    batchRowsInput: document.getElementById("batchRowsInput"),
     batchPreviewBtn: document.getElementById("batchPreviewBtn"),
     resetViewBtn: document.getElementById("resetViewBtn"),
     labelZoomBtn: document.getElementById("labelZoomBtn"),
@@ -123,12 +123,14 @@
     objectList: document.getElementById("objectList"),
     selectedBadge: document.getElementById("selectedBadge"),
     objectAttrsOptions: document.getElementById("objectAttrsOptions"),
+    objectAttrsToggle: document.getElementById("objectAttrsToggle"),
     objectAttrsFields: document.getElementById("objectAttrsFields"),
     bboxSizeText: document.getElementById("bboxSizeText"),
     bboxWidthText: document.getElementById("bboxWidthText"),
     bboxHeightText: document.getElementById("bboxHeightText"),
     labelsEditor: document.getElementById("labelsEditor"),
     existingLabelPicker: document.getElementById("existingLabelPicker"),
+    canvasCategoryChoices: document.getElementById("canvasCategoryChoices"),
     bboxGrid: document.getElementById("bboxGrid"),
     addKeypointBtn: document.getElementById("addKeypointBtn"),
     keypointList: document.getElementById("keypointList"),
@@ -202,6 +204,7 @@
     editMode: false,
     showBoxes: true,
     showBoxLabels: true,
+    showObjectAttrs: true,
     showAllOverlayObjects: false,
     showContainedBoxes: false,
     showBoxFill: true,
@@ -230,9 +233,9 @@
     hoverPulse: 0,
     hoverAnimationFrame: 0,
     batchPreview: false,
-    batchGridSize: 3,
-    batchOffset: 0,
-    batchWheelDelta: 0,
+    batchColumns: 3,
+    batchRows: 3,
+    batchScrollTop: 0,
     labelZoom: false,
     labelZoomSize: 1024
   };
@@ -242,6 +245,7 @@
   const preloadImages = new Map();
   let imageWorker = null;
   let loadingFileName = null;
+  let openedBatchImage = "";
   let copiedObject = null;
   let draftTimer = null, restoringDraft = true, draftRevision = 0;
   let changedDuringRestore = false, applyingDraft = false;
@@ -255,7 +259,7 @@
     if (!draftKey) draftKey = "viewer-" + (crypto.randomUUID ? crypto.randomUUID() : Date.now() + "-" + Math.random());
     sessionStorage.setItem(draftSessionKey, draftKey);
   } catch (_) { draftKey = "viewer-" + Date.now() + "-" + Math.random(); }
-  const draftSettings = ["showBoxes", "showBoxLabels", "showAllOverlayObjects", "showContainedBoxes", "showBoxFill", "boxFillOpacity", "showKeypoints", "showKeypointLabels", "boxStrokeWidth", "labelFontSize", "imageBrightness", "imageContrast", "imageSaturation", "imageGrayscale", "imageSharpness", "labelZoomSize"];
+  const draftSettings = ["showBoxes", "showBoxLabels", "showObjectAttrs", "showAllOverlayObjects", "showContainedBoxes", "showBoxFill", "boxFillOpacity", "showKeypoints", "showKeypointLabels", "boxStrokeWidth", "labelFontSize", "imageBrightness", "imageContrast", "imageSaturation", "imageGrayscale", "imageSharpness", "labelZoomSize", "batchColumns", "batchRows"];
   const draftDatabase = new Promise((resolve, reject) => {
     const request = indexedDB.open("viz-app-drafts", 1);
     request.onupgradeneeded = () => request.result.createObjectStore("drafts");
@@ -336,6 +340,10 @@
       for (const key of draftSettings) {
         if (saved.settings && typeof saved.settings[key] === typeof state[key]) state[key] = saved.settings[key];
       }
+      state.batchColumns = normalizeBatchGridSize(state.batchColumns);
+      state.batchRows = normalizeBatchGridSize(state.batchRows);
+      els.batchColumnsInput.value = String(state.batchColumns);
+      els.batchRowsInput.value = String(state.batchRows);
       window.AttributeUI.restoreDraft(saved.attributes);
       els.prefixInput.value = saved.prefix || "";
       els.jsonFileNameText.textContent = saved.fileName || "";
@@ -1225,7 +1233,7 @@
     els.boxCountMaxFilter.value = "";
     state.appliedFilters = { image: "", imageMode: "contains", label: "", labelExact: [], widthMin: "", widthMax: "", heightMin: "", heightMax: "", boxCountMin: "", boxCountMax: "" };
     state.showContainedBoxes = false;
-    if (state.batchPreview) state.batchOffset = 0;
+    state.batchScrollTop = 0;
     renderImageControls();
     renderBoxVisibilityToggle();
     refreshLabelZoom();
@@ -1257,7 +1265,7 @@
       boxCountMin,
       boxCountMax
     };
-    if (state.batchPreview) state.batchOffset = 0;
+    state.batchScrollTop = 0;
     const names = state.imageNames;
     if (names.length > 10000) {
       filtering = true;
@@ -1375,7 +1383,7 @@
       if (message.type === "error") {
         clearUndoHistory();
         state.batchPreview = false;
-        state.batchOffset = 0;
+        state.batchScrollTop = 0;
         cancelFiltering();
         state.data = null;
         state.imageNames = [];
@@ -1420,11 +1428,12 @@
   }
 
   function applyLoadedPayload(payload) {
+    openedBatchImage = "";
     cancelFiltering();
     cancelImageSizeScan();
     clearUndoHistory();
     state.batchPreview = false;
-    state.batchOffset = 0;
+    state.batchScrollTop = 0;
     state.data = payload.data;
     draftDataRevision += 1;
     window.yoloExporter?.markChanged();
@@ -1470,7 +1479,7 @@
       cancelImageSizeScan();
       clearUndoHistory();
       state.batchPreview = false;
-      state.batchOffset = 0;
+      state.batchScrollTop = 0;
       state.data = null;
       state.imageNames = [];
       state.filteredImageNames = [];
@@ -1529,7 +1538,9 @@
     updateImageSelection();
     els.batchPreviewBtn.disabled = !state.batchPreview && !visibleNames.length;
     // Keep thumbnail nodes stable while background size scanning refreshes unchanged list chrome.
-    if (state.batchPreview && batchItemsChanged) renderBatchPreview();
+    if (state.batchPreview && (batchItemsChanged || els.batchPreviewGrid.scrollTop !== state.batchScrollTop)) {
+      renderBatchPreview();
+    }
   }
 
   function renderBatchPreviewMode() {
@@ -1642,20 +1653,83 @@
     if (state.batchPreview) renderBatchPreviewOverlays();
   }
 
+  let batchRenderFrame = 0;
+  let batchRenderedWindow = null;
+  let batchRowPitch = 1;
+
   function renderBatchPreview(highlightCurrent = false) {
+    if (!state.batchPreview) return;
     const names = state.filteredImageNames;
-    const gridSize = normalizeBatchGridSize(state.batchGridSize);
-    const previewWindow = getBatchPreviewWindow(names.length, gridSize, state.batchOffset);
+    const { batchColumns: columns, batchRows: rows } = state;
+    const viewport = els.batchPreviewGrid;
+    const height = viewport.clientHeight;
+    if (!height) return;
+    const dense = columns >= 6 || rows >= 6;
+    const gap = dense ? 2 : 4;
+    const previous = batchRenderedWindow;
+    const previousPitch = batchRowPitch;
+    batchRowPitch = Math.max(gap + 1, (height + gap) / rows);
+    if (previous && (previous.columns !== columns || previousPitch !== batchRowPitch)) {
+      const previousRow = state.batchScrollTop / previousPitch;
+      const topImageIndex = Math.floor(previousRow) * previous.columns;
+      const rowFraction = previousRow - Math.floor(previousRow);
+      state.batchScrollTop = (Math.floor(topImageIndex / columns) + rowFraction) * batchRowPitch;
+    }
+    const totalRows = Math.ceil(names.length / columns);
+    const contentHeight = Math.max(0, Math.round(totalRows * batchRowPitch - gap));
+    const maxScrollTop = Math.max(0, contentHeight - height);
+    viewport.style.setProperty("--batch-columns", String(columns));
+    viewport.classList.toggle("is-dense", dense);
+    els.batchPreviewSpacer.style.height = contentHeight + "px";
+    els.batchPreviewTiles.style.gridAutoRows = (batchRowPitch - gap) + "px";
+    if (highlightCurrent) {
+      const currentIndex = names.indexOf(state.currentImage);
+      if (currentIndex >= 0) {
+        const rowTop = Math.floor(currentIndex / columns) * batchRowPitch;
+        const rowBottom = rowTop + batchRowPitch - gap;
+        if (rowBottom <= state.batchScrollTop || rowTop >= state.batchScrollTop + height) {
+          state.batchScrollTop = rowTop;
+        }
+      }
+    }
+    viewport.scrollTop = Math.min(maxScrollTop, state.batchScrollTop);
+    state.batchScrollTop = viewport.scrollTop;
+    const firstRow = Math.floor((viewport.scrollTop + gap) / batchRowPitch);
+    const lastRow = Math.ceil((viewport.scrollTop + height) / batchRowPitch);
+    const first = Math.min(names.length, firstRow * columns);
+    const last = Math.min(names.length, lastRow * columns);
+    const position = first + 1 === last ? String(last) : (first + 1) + "–" + last;
+    const progress = names.length ? position + " / " + names.length : "0 / 0";
+    els.batchProgressText.textContent = progress;
+    els.imageIndexText.textContent = progress;
+    els.imageInfoIndex.textContent = progress;
+    els.batchProgressRange.max = String(maxScrollTop);
+    els.batchProgressRange.value = String(viewport.scrollTop);
+    els.batchProgressRange.disabled = !maxScrollTop;
+    els.batchProgressRange.setAttribute("aria-valuetext", progress);
+
+    // Keep a row on either side of the viewport ready without mounting the entire dataset.
+    const start = Math.max(0, firstRow - 1) * columns;
+    const end = Math.min(names.length, (lastRow + 1) * columns);
+    els.batchPreviewTiles.style.top = (start / columns * batchRowPitch) + "px";
+    const width = viewport.clientWidth;
+    batchRenderedWindow = { names, start, end, width, height, columns, rows };
+    if (!highlightCurrent && previous?.names === names && previous.start === start && previous.end === end) {
+      if (previous.width !== width || previous.height !== height || previous.columns !== columns || previous.rows !== rows) {
+        window.requestAnimationFrame(renderBatchPreviewOverlays);
+      }
+      return;
+    }
+    const mounted = new Map(Array.from(els.batchPreviewTiles.children, tile => [tile.dataset.batchImageIndex, tile]));
     const fragment = document.createDocumentFragment();
 
-    state.batchGridSize = gridSize;
-    state.batchOffset = previewWindow.start;
-    els.batchGridSizeInput.value = String(gridSize);
-    els.batchPreviewGrid.style.setProperty("--batch-grid-size", String(gridSize));
-    els.batchPreviewGrid.classList.toggle("is-dense", gridSize >= 6);
-
-    names.slice(previewWindow.start, previewWindow.end).forEach(function renderBatchImage(name, localIndex) {
-      const absoluteIndex = previewWindow.start + localIndex;
+    for (let absoluteIndex = start; absoluteIndex < end; absoluteIndex += 1) {
+      const name = names[absoluteIndex];
+      const existing = mounted.get(String(absoluteIndex));
+      if (!highlightCurrent && existing?.dataset.batchImageName === name) {
+        fragment.appendChild(existing);
+        continue;
+      }
       const button = document.createElement("button");
       const image = document.createElement("img");
       const canvas = document.createElement("canvas");
@@ -1695,18 +1769,10 @@
       caption.append(number, filename);
       button.append(image, canvas, caption);
       fragment.appendChild(button);
-    });
+    }
 
-    els.batchPreviewGrid.replaceChildren(fragment);
+    els.batchPreviewTiles.replaceChildren(fragment);
     window.requestAnimationFrame(renderBatchPreviewOverlays);
-    els.batchProgressRange.min = "0";
-    els.batchProgressRange.max = String(names.length);
-    els.batchProgressRange.value = String(previewWindow.end);
-    els.batchProgressRange.disabled = names.length <= previewWindow.capacity;
-    els.batchProgressRange.style.setProperty("--batch-progress", previewWindow.percent + "%");
-    els.batchProgressText.textContent = names.length
-      ? previewWindow.start + 1 + "-" + previewWindow.end + " / " + names.length
-      : "0 / 0";
   }
 
   function setBatchPreview(enabled) {
@@ -1716,20 +1782,14 @@
       return;
     }
 
+    els.canvasCategoryChoices.hidden = true;
+    if (state.batchPreview) state.batchScrollTop = els.batchPreviewGrid.scrollTop;
     state.batchPreview = nextEnabled;
     window.AttributeUI.render();
-    state.batchWheelDelta = 0;
     setHoverTarget({ kind: "none", index: -1 });
     if (nextEnabled) {
+      openedBatchImage = "";
       if (state.allObjectsSelected) selectObject(-1);
-      state.batchGridSize = normalizeBatchGridSize(els.batchGridSizeInput.value);
-      const currentIndex = state.filteredImageNames.indexOf(state.currentImage);
-      state.batchOffset = getBatchPreviewStart(
-        state.filteredImageNames.length,
-        state.batchGridSize,
-        state.batchOffset,
-        currentIndex
-      );
       state.pendingKeypointPlacement = null;
     }
 
@@ -1737,18 +1797,10 @@
     renderImageNavButtons();
     if (nextEnabled) {
       renderBatchPreview(true);
-      const previewWindow = getBatchPreviewWindow(
-        state.filteredImageNames.length,
-        state.batchGridSize,
-        state.batchOffset
-      );
-      setStatus(
-        "批量预览 " + (previewWindow.start + 1) + "-" + previewWindow.end + " / " + state.filteredImageNames.length,
-        previewWindow.percent
-      );
       return;
     }
 
+    updateImageSelection();
     window.requestAnimationFrame(function restoreSingleImageView() {
       syncCanvasSize();
       resetView();
@@ -1757,16 +1809,7 @@
   }
 
   function moveBatchPreview(direction) {
-    if (!state.batchPreview) return;
-    const nextOffset = advanceBatchPreviewOffset(
-      state.filteredImageNames.length,
-      state.batchGridSize,
-      state.batchOffset,
-      direction
-    );
-    if (nextOffset === state.batchOffset) return;
-    state.batchOffset = nextOffset;
-    renderBatchPreview();
+    els.batchPreviewGrid.scrollTop += direction * batchRowPitch;
   }
 
   function renderObjects() {
@@ -1791,6 +1834,7 @@
   }
 
   function renderObjectAttrOptions() {
+    els.objectAttrsToggle.setAttribute("aria-pressed", String(state.showObjectAttrs));
     const names = new Set(currentObjects().flatMap(obj => getObjectAttrEntries(obj.attrs).map(([name]) => name)));
     els.objectAttrsOptions.hidden = !names.size;
     const fragment = document.createDocumentFragment();
@@ -1811,6 +1855,7 @@
   }
 
   function renderEditor() {
+    els.canvasCategoryChoices.hidden = true;
     const obj = currentObject();
     const editable = state.editMode && !!obj;
     els.editModeBtn.classList.toggle("active", state.editMode);
@@ -1918,7 +1963,12 @@
     const hasImage = state.currentImageIndex >= 0 && !!state.currentImage;
     const width = els.mainImage.naturalWidth || 0;
     const height = els.mainImage.naturalHeight || 0;
-    els.imageInfoIndex.textContent = hasImage ? state.currentImageIndex + 1 + "/" + state.imageNames.length : "-";
+    const index = state.filteredImageNames.indexOf(state.currentImage);
+    const position = (index >= 0 ? index + 1 : hasImage ? "—" : 0) + " / " + state.filteredImageNames.length;
+    if (!state.batchPreview) {
+      els.imageInfoIndex.textContent = position;
+      els.imageIndexText.textContent = position;
+    }
     els.imageInfoSize.textContent = width && height ? width + " x " + height : "-";
     els.imageInfoObjects.textContent = String(currentObjects().length);
     els.imageInfoZoom.textContent = Math.round(state.zoom * 100) + "%";
@@ -2043,13 +2093,13 @@
   function updateImageSelection() {
     els.currentImageText.value = state.currentImage;
     els.currentImageText.title = state.currentImage || "可选中复制当前图片名";
-    els.imageIndexText.textContent = state.currentImageIndex >= 0 ? state.currentImageIndex + 1 + "/" + state.imageNames.length : "-";
     imageListView.rerender(state.filteredImageNames.indexOf(state.currentImage));
     renderImageNavButtons();
     renderImageInfo();
   }
 
   function clearOverlayCanvas() {
+    canvasCategoryHits.length = 0;
     overlayContext.setTransform(1, 0, 0, 1, 0, 0);
     overlayContext.clearRect(0, 0, els.overlayCanvas.width, els.overlayCanvas.height);
   }
@@ -2195,7 +2245,8 @@
     const edgeIndex = state.showBoxes ? findRectangleEdgeHit(coords.x, coords.y) : -1;
     const objectIndex = pickObjectAtPoint(coords.x, coords.y);
     const target = resolveHoverTarget(keypointIndex, handleIndex, edgeIndex, objectIndex, state.selectedObjectIndex);
-    const isTarget = keypointIndex >= 0 || handleIndex >= 0 || edgeIndex >= 0 || objectIndex >= 0;
+    const isTarget = keypointIndex >= 0 || handleIndex >= 0 || edgeIndex >= 0 || objectIndex >= 0
+      || findCanvasCategory(coords) !== undefined;
     setHoverTarget(target);
     els.canvasShell.classList.toggle("is-object-target", isTarget);
   }
@@ -2231,14 +2282,18 @@
     const minY = Math.min(points[0][1], points[1][1], points[2][1], points[3][1]);
     if (minX >= bounds.right || minY >= bounds.bottom
       || points.every(([x]) => x < bounds.left) || points.every(([, y]) => y < bounds.top)) return;
-    const lines = [obj.labels?.[0] || "object " + (index + 1)];
-    for (const [name, value] of getObjectAttrEntries(obj.attrs)) {
-      if (!hiddenAttrFields.has(name)) {
-        lines.push(name + "：" + (typeof value === "string" ? value : JSON.stringify(value)));
+    const lines = (obj.labels || []).filter(Boolean);
+    if (!lines.length) lines.push("object " + (index + 1));
+    const categoryCount = lines.length;
+    if (state.showObjectAttrs) {
+      for (const [name, value] of getObjectAttrEntries(obj.attrs)) {
+        if (!hiddenAttrFields.has(name)) {
+          lines.push(name + "：" + (typeof value === "string" ? value : JSON.stringify(value)));
+        }
       }
     }
     const fontSize = getRenderedLabelFontSize() / scale;
-    const spacing = fontSize * 1.25;
+    const spacing = fontSize * 1.1;
     const minBaseline = bounds.top + Math.max(fontSize, 16 / scale);
     const maxBaseline = Math.max(minBaseline, bounds.bottom - spacing * (lines.length - 1));
     const x = Math.max(bounds.left, Math.min(minX, bounds.right - 48 / scale));
@@ -2256,8 +2311,53 @@
       const baseline = y + lineIndex * spacing;
       context.strokeText(line, x, baseline, maxWidth);
       context.fillText(line, x, baseline, maxWidth);
+      if (lineIndex < categoryCount && context === overlayContext && state.editMode && state.labelOptions.length) {
+        const padding = 2 / scale;
+        canvasCategoryHits.push({
+          index, left: x - padding, right: x + Math.min(maxWidth, context.measureText(line).width) + padding,
+          top: baseline - fontSize - padding, bottom: baseline + padding
+        });
+      }
     });
     context.restore();
+  }
+
+  function replaceWithExistingLabel(label) {
+    if (!label || !state.editMode || !currentObject() || els.labelsEditor.value === label) return;
+    els.labelsEditor.value = label;
+    applyEditor();
+  }
+
+  const canvasCategoryHits = [];
+
+  function findCanvasCategory({ x, y }) {
+    if (!state.editMode || !state.showBoxLabels || state.batchPreview || !state.labelOptions.length) return;
+    return canvasCategoryHits.findLast(hit => x >= hit.left && x <= hit.right && y >= hit.top && y <= hit.bottom);
+  }
+
+  function showCanvasCategoryChoices(hit) {
+    selectObject(hit.index);
+    const choices = els.canvasCategoryChoices;
+    const current = new Set(currentObject()?.labels);
+    const fragment = document.createDocumentFragment();
+    for (const label of state.labelOptions) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = label;
+      if (current.has(label)) button.setAttribute("aria-current", "true");
+      button.addEventListener("click", () => {
+        choices.hidden = true;
+        replaceWithExistingLabel(label);
+      });
+      fragment.appendChild(button);
+    }
+    choices.replaceChildren(fragment);
+    choices.hidden = false;
+    const maxLeft = Math.max(0, els.canvasShell.clientWidth - choices.offsetWidth);
+    const maxTop = Math.max(0, els.canvasShell.clientHeight - choices.offsetHeight);
+    choices.style.left = Math.max(0, Math.min(maxLeft, state.panX + hit.left * state.zoom)) + "px";
+    choices.style.top = Math.max(0, Math.min(maxTop, state.panY + hit.bottom * state.zoom)) + "px";
+    (choices.querySelector("[aria-current]") || choices.firstElementChild)?.focus({ preventScroll: true });
   }
 
   function drawKeypoints(keypoints, color, active) {
@@ -2503,6 +2603,8 @@
       return;
     }
 
+    openedBatchImage = "";
+    els.canvasCategoryChoices.hidden = true;
     cancelDeferredRender();
     setHoverTarget({ kind: "none", index: -1 });
     state.pendingKeypointPlacement = null;
@@ -2846,7 +2948,7 @@
       settings[control.name] = state[control.stateKey];
     });
     document.getElementById("imageSharpenKernel").setAttribute("kernelMatrix", getSharpenKernel(settings.sharpness).join(" "));
-    els.mainImage.style.filter = getImageAdjustmentFilter(settings);
+    els.canvasShell.style.setProperty("--viewer-image-filter", getImageAdjustmentFilter(settings));
   }
 
   function applyZoom() {
@@ -2876,15 +2978,9 @@
   }
 
   function wheelZoom(event) {
-    if (state.batchPreview) {
-      event.preventDefault();
-      const deltaScale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? els.canvasShell.clientHeight : 1;
-      state.batchWheelDelta += event.deltaY * deltaScale;
-      if (Math.abs(state.batchWheelDelta) < 32) return;
-      moveBatchPreview(state.batchWheelDelta < 0 ? -1 : 1);
-      state.batchWheelDelta = 0;
-      return;
-    }
+    if (state.batchPreview) return;
+    if (els.canvasCategoryChoices.contains(event.target)) return;
+    els.canvasCategoryChoices.hidden = true;
     if (!state.currentImage || !els.mainImage.naturalWidth) return;
     event.preventDefault();
     const factor = Math.exp(-event.deltaY * 0.0015);
@@ -2901,6 +2997,7 @@
 
   function startPan(event) {
     if (state.batchPreview) return;
+    if (els.canvasCategoryChoices.contains(event.target)) return;
     if (event.button !== 0 || state.drag || !state.currentImage) return;
     els.canvasShell.classList.remove("is-object-target");
     setHoverTarget({ kind: "none", index: -1 });
@@ -2910,6 +3007,7 @@
       return;
     }
     const coords = getImageCoordsFromClient(event.clientX, event.clientY);
+    if (findCanvasCategory(coords)) return;
     const keypointIndex = state.editMode && state.showKeypoints ? findKeypointHit(coords.x, coords.y) : -1;
     if (keypointIndex >= 0) {
       event.preventDefault();
@@ -3316,29 +3414,41 @@
   els.batchPreviewBtn.addEventListener("click", function onBatchPreviewToggle() {
     setBatchPreview(!state.batchPreview);
   });
-  els.batchGridSizeInput.addEventListener("change", function onBatchGridSizeChange() {
-    state.batchGridSize = normalizeBatchGridSize(els.batchGridSizeInput.value);
-    state.batchOffset = 0;
-    els.batchGridSizeInput.value = String(state.batchGridSize);
+  function applyBatchLayout() {
+    state.batchColumns = normalizeBatchGridSize(els.batchColumnsInput.value);
+    state.batchRows = normalizeBatchGridSize(els.batchRowsInput.value);
+    els.batchColumnsInput.value = String(state.batchColumns);
+    els.batchRowsInput.value = String(state.batchRows);
     if (state.batchPreview) renderBatchPreview();
+    scheduleDraftSave();
+  }
+  els.batchColumnsInput.addEventListener("change", applyBatchLayout);
+  els.batchRowsInput.addEventListener("change", applyBatchLayout);
+  function scheduleBatchPreviewRender() {
+    if (!state.batchPreview || batchRenderFrame) return;
+    batchRenderFrame = window.requestAnimationFrame(() => {
+      batchRenderFrame = 0;
+      renderBatchPreview();
+    });
+  }
+  els.batchPreviewGrid.addEventListener("scroll", () => {
+    if (!state.batchPreview) return;
+    state.batchScrollTop = els.batchPreviewGrid.scrollTop;
+    scheduleBatchPreviewRender();
   });
+  new ResizeObserver(scheduleBatchPreviewRender).observe(els.batchPreviewGrid);
   els.batchProgressRange.addEventListener("input", function onBatchProgressInput() {
     if (!state.batchPreview) return;
-    const previewWindow = getBatchPreviewWindow(
-      state.filteredImageNames.length,
-      state.batchGridSize,
-      state.batchOffset
-    );
-    state.batchOffset = Number(els.batchProgressRange.value) - previewWindow.capacity;
-    renderBatchPreview();
+    els.batchPreviewGrid.scrollTop = Number(els.batchProgressRange.value);
   });
   els.batchPreviewGrid.addEventListener("click", function onBatchPreviewClick(event) {
     const button = event.target.closest ? event.target.closest("button[data-batch-image-index]") : null;
     if (!button) return;
-    const name = state.filteredImageNames[Number(button.dataset.batchImageIndex)];
-    if (typeof name !== "string") return;
+    const name = button.dataset.batchImageName;
+    if (!name || !state.data?.[name]) return;
     setBatchPreview(false);
     selectImage(name, { scrollList: true });
+    openedBatchImage = name;
   });
   els.jsonFileInput.addEventListener("change", function onchange(event) {
     const file = event.target.files[0];
@@ -3607,13 +3717,22 @@
   els.addKeypointBtn.addEventListener("click", addKeypoint);
   els.applyObjectBtn.addEventListener("click", applyEditor);
   els.labelsEditor.addEventListener("change", applyEditor);
-  els.existingLabelPicker.addEventListener("change", function replaceWithExistingLabel() {
+  els.existingLabelPicker.addEventListener("change", () => {
     const picker = els.existingLabelPicker;
     const label = picker.value;
     picker.selectedIndex = 0;
-    if (!label || !state.editMode || !currentObject() || els.labelsEditor.value === label) return;
-    els.labelsEditor.value = label;
-    applyEditor();
+    replaceWithExistingLabel(label);
+  });
+  els.objectAttrsToggle.addEventListener("click", () => {
+    state.showObjectAttrs = !state.showObjectAttrs;
+    els.objectAttrsToggle.setAttribute("aria-pressed", String(state.showObjectAttrs));
+    renderAnnotationOverlays();
+  });
+  document.addEventListener("pointerdown", event => {
+    if (!els.canvasCategoryChoices.contains(event.target)) els.canvasCategoryChoices.hidden = true;
+  }, true);
+  els.canvasCategoryChoices.addEventListener("focusout", event => {
+    if (!els.canvasCategoryChoices.contains(event.relatedTarget)) els.canvasCategoryChoices.hidden = true;
   });
   els.keypointList.addEventListener("change", applyKeypointEditor);
   els.keypointList.addEventListener("click", function onkeypointaction(event) {
@@ -3632,6 +3751,7 @@
     setHoverTarget({ kind: "none", index: -1 });
   });
   els.canvasShell.addEventListener("click", function onclick(event) {
+    if (els.canvasCategoryChoices.contains(event.target)) return;
     if (event.target.closest("button, input, textarea, select")) return;
     if (state.batchPreview) return;
     if (state.suppressNextClick) {
@@ -3642,6 +3762,11 @@
     if (!state.currentImage) return;
     const coords = getImageCoordsFromClient(event.clientX, event.clientY);
     if (placePendingKeypoint(coords.x, coords.y)) return;
+    const category = findCanvasCategory(coords);
+    if (category) {
+      showCanvasCategoryChoices(category);
+      return;
+    }
     const hitIndex = pickObjectAtPoint(coords.x, coords.y);
     if (hitIndex >= 0) {
       selectObject(hitIndex);
@@ -3649,12 +3774,29 @@
       cancelCanvasSelection();
     }
   }, true);
+  els.canvasShell.addEventListener("dblclick", event => {
+    if (state.batchPreview || !openedBatchImage || state.currentImage !== openedBatchImage
+      || !state.filteredImageNames.length || state.suppressNextClick || isKeypointPlacementPending()
+      || els.canvasCategoryChoices.contains(event.target)
+      || event.target.closest("button, input, textarea, select")) return;
+    const coords = getImageCoordsFromClient(event.clientX, event.clientY);
+    if (pickObjectAtPoint(coords.x, coords.y) >= 0 || findCanvasCategory(coords)
+      || (state.showKeypoints && findKeypointHit(coords.x, coords.y) >= 0)) return;
+    event.preventDefault();
+    setBatchPreview(true);
+  });
   document.addEventListener("keydown", function onkeydown(event) {
     if (document.querySelector("dialog[open]")) return;
     if (isCancelSelectionKey(event.key)) {
+      if (!els.canvasCategoryChoices.hidden) {
+        els.canvasCategoryChoices.hidden = true;
+        event.preventDefault();
+        return;
+      }
       if (cancelCanvasSelection()) event.preventDefault();
       return;
     }
+    if (els.canvasCategoryChoices.contains(event.target)) return;
     if (shouldIgnoreImageShortcut(event)) return;
     if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) {
       const key = event.key.toLowerCase();
@@ -3700,6 +3842,7 @@
     selectAdjacentImage(navigationStep);
   });
   window.addEventListener("resize", function onresize() {
+    els.canvasCategoryChoices.hidden = true;
     syncCanvasSize();
     resetView();
     renderAnnotationOverlays();

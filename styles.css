@@ -1027,6 +1027,11 @@ textarea {
   will-change: filter;
 }
 
+#mainImage,
+.batch-preview-item img {
+  filter: var(--viewer-image-filter, none);
+}
+
 #overlayCanvas {
   position: absolute;
   inset: 0;
@@ -1036,22 +1041,68 @@ textarea {
   pointer-events: none;
 }
 
+#canvasCategoryChoices:not([hidden]) {
+  position: absolute;
+  z-index: 9;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: max-content;
+  min-width: min(144px, 100%);
+  max-width: min(520px, 100%);
+  max-height: min(240px, 100%);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--surface);
+}
+
+#canvasCategoryChoices button {
+  flex: none;
+  min-height: 24px;
+  max-width: 100%;
+  padding: 2px 7px;
+  font-size: var(--font-meta);
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+#canvasCategoryChoices button[aria-current="true"] {
+  border-color: var(--accent);
+  font-weight: 700;
+}
+
 .batch-preview-grid {
-  --batch-grid-size: 3;
+  --batch-columns: 3;
+  --batch-gap: 4px;
   position: absolute;
   inset: 0;
   z-index: 4;
-  display: grid;
-  grid-template-columns: repeat(var(--batch-grid-size), minmax(0, 1fr));
-  grid-template-rows: repeat(var(--batch-grid-size), minmax(0, 1fr));
-  gap: 4px;
-  padding: 6px;
+  overflow: hidden auto;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
   background: #101418;
 }
 
 .batch-preview-grid.is-dense {
-  gap: 2px;
-  padding: 3px;
+  --batch-gap: 2px;
+}
+
+#batchPreviewSpacer {
+  position: relative;
+}
+
+#batchPreviewTiles {
+  position: absolute;
+  left: var(--batch-gap);
+  right: var(--batch-gap);
+  display: grid;
+  grid-template-columns: repeat(var(--batch-columns), minmax(0, 1fr));
+  gap: var(--batch-gap);
 }
 
 .batch-preview-item {
@@ -1590,6 +1641,25 @@ textarea {
   width: 100%;
   min-width: 0;
   margin-bottom: 5px;
+}
+
+.object-attrs-controls {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+#objectAttrsToggle {
+  flex: none;
+}
+
+#objectAttrsToggle[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+#objectAttrsOptions {
+  min-width: 0;
 }
 
 #objectAttrsOptions summary {

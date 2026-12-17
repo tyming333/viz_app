@@ -157,11 +157,28 @@ const server = http.createServer(async (req, res) => {
   await evaluate("boxLabelDraws.length = 0");
   await click("batchPreviewBtn");
   await until(() => evaluate("boxLabelDraws.some(draw => draw.canvas === 'batch-preview-overlay' && draw.text === 'point')"));
+  await evaluate(`(() => {
+    const brightness = document.getElementById("brightnessRange");
+    brightness.value = "140";
+    brightness.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  assert.equal(await evaluate(`(() => {
+    const images = Array.from(document.querySelectorAll(".batch-preview-item img"));
+    return images.length === 2 && images.every(image => getComputedStyle(image).filter.includes("brightness(1.4)"));
+  })()`), true, "batch brightness updates every thumbnail");
+  await click("resetImageAdjustmentsBtn");
+  assert.equal(await evaluate("Array.from(document.querySelectorAll('.batch-preview-item img')).every(image => getComputedStyle(image).filter.includes('brightness(1)'))"), true, "reset restores brightness for all thumbnails");
   assert.equal(await evaluate("boxLabelDraws.some(draw => draw.canvas === 'batch-preview-overlay' && draw.text === 'sample')"), false, "batch preview also hides box labels");
   await click("boxLabelBtn");
   assert.equal(await evaluate("boxLabelDraws.some(draw => draw.canvas === 'batch-preview-overlay' && draw.text === 'sample')"), true, "box labels can be restored in batch preview");
   await evaluate("document.querySelector('[data-batch-image-index=\"0\"]').click()");
-  await click("batchPreviewBtn");
+  await evaluate(`(() => {
+    const shell = document.getElementById("canvasShell");
+    const rect = shell.getBoundingClientRect();
+    shell.dispatchEvent(new MouseEvent("dblclick", {
+      bubbles: true, clientX: rect.left + 4, clientY: rect.top + rect.height - 4
+    }));
+  })()`);
   assert.equal(await evaluate("document.querySelector('[data-batch-image-index=\"0\"]').matches('.is-current.is-returning[aria-current=true]')"), true, "returning highlights the opened thumbnail in its original slot");
   await click("batchPreviewBtn");
   await click("nextImageBtn");
@@ -804,7 +821,38 @@ const server = http.createServer(async (req, res) => {
   })()`), true, "large label filtering reports progress before processing completes");
   await until(() => evaluate("!document.getElementById('applyFiltersBtn').disabled"));
   assert.equal(await evaluate("editModeTest.state.filteredImageNames.length"), 12000, "chunked label search produces all matches");
+  assert.equal(await evaluate("document.getElementById('imageIndexText').textContent"), "1 / 12000", "single-image position uses the filtered total");
+  await click("batchPreviewBtn");
+  await evaluate("document.getElementById('batchPreviewGrid').scrollTop = 17");
+  await until(() => evaluate("editModeTest.state.batchScrollTop === 17"));
+  assert.equal(await evaluate("document.getElementById('batchPreviewGrid').scrollTop"), 17, "batch scrolling supports movement smaller than one row");
+  assert.equal(await evaluate("document.getElementById('batchPreviewTiles').childElementCount < 30"), true, "batch scrolling mounts only nearby thumbnails");
+  await evaluate("document.querySelector('[data-batch-image-index=\"0\"]').click()");
+  await click("batchPreviewBtn");
+  assert.equal(await evaluate("document.getElementById('batchPreviewGrid').scrollTop"), 17, "returning from a thumbnail preserves the exact scroll position");
+  await evaluate(`(() => {
+    const range = document.getElementById("batchProgressRange");
+    range.value = range.max;
+    range.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await until(() => evaluate("document.getElementById('batchProgressText').textContent.endsWith('12000 / 12000')"));
+  assert.equal(await evaluate("document.getElementById('imageInfoIndex').textContent.endsWith('12000 / 12000')"), true, "batch progress follows the filtered list in the image viewer");
+  await click("batchPreviewBtn");
   assert.equal(await evaluate("document.getElementById('filterStatus').textContent.includes('筛选已生效：12000/24000') && document.getElementById('filterStatus').textContent.includes('KEEP')"), true, "completed filtering keeps its criteria and count visible");
+  await evaluate(`(() => {
+    const columns = document.getElementById("batchColumnsInput");
+    columns.value = "8";
+    columns.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+  await click("batchPreviewBtn");
+  assert.equal(await evaluate("document.getElementById('batchProgressText').textContent"), "1–24 / 12000", "eight columns fit twenty-four images in three rows");
+  await evaluate(`(() => {
+    const rows = document.getElementById("batchRowsInput");
+    rows.value = "2";
+    rows.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+  assert.equal(await evaluate("document.getElementById('batchProgressText').textContent"), "1–16 / 12000", "changing rows keeps the selected column count");
+  await click("batchPreviewBtn");
   await evaluate("document.getElementById('labelFilter').value='other';document.getElementById('applyFiltersBtn').click();document.getElementById('clearFiltersBtn').click()");
   await pause(100);
   assert.equal(await evaluate("editModeTest.state.filteredImageNames.length"), 24000, "clearing cancels outstanding filtering so stale results cannot replace the list");
